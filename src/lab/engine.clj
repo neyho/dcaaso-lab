@@ -82,6 +82,16 @@
                (if (= k :hours) (in-hours? expected v) (contains? (set expected) v)) :usual
                :else :unusual)}))
 
+(defn- step-up
+  "CHALLENGE asks for a stronger proof of identity, and a token that says the person gave a second factor (acr mfa)
+   is that proof: the decision becomes ALLOW, with the reasons that asked for it and the step-up. DENY stays."
+  [{:keys [decision] :as result} claims]
+  (if (and (= "CHALLENGE" decision) (= "mfa" (:acr claims)))
+    (-> result
+        (assoc :decision "ALLOW")
+        (update :reasons conj {:rule "step-up" :attribute "acr" :expected "mfa" :actual "mfa"}))
+    result))
+
 (defn decide
   "Pure decision for a token's `claims` in context `ctx` (:ts :country :site
    :device :resource :method, optional :risk 0..1):
@@ -101,7 +111,7 @@
             risk (:risk ctx)
             {rc :challenge rd :deny} (:risk policy)
             by-risk (when risk (cond (and rd (>= risk rd)) "DENY" (and rc (>= risk rc)) "CHALLENGE"))]
-        (cond->
+        (-> (cond->
          {:decision (cond-> base by-risk (worst by-risk))
           :reasons (vec (concat
                          (when-not profile
@@ -114,7 +124,8 @@
                            [{:rule "risk" :attribute "risk" :expected (str "< " (if (= by-risk "DENY") rd rc)) :actual risk}])))
           :confidence (if (seq checks) (/ (double (- (count checks) (count missing))) (count checks)) 1.0)
           :permission permission}
-          profile (assoc :profile {:level level :key k})))
+          profile (assoc :profile {:level level :key k}))
+            (step-up claims)))
       {:decision "DENY"
        :reasons [{:rule "not-permitted" :attribute "permission" :expected (str method " " path) :actual roles}]
        :confidence 1.0})))

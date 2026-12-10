@@ -22,8 +22,12 @@
    [ring.middleware.params :refer [wrap-params]]
    [ring.util.codec :as codec])
   (:import
+   (java.nio ByteBuffer)
    (java.security MessageDigest)
-   (java.util Base64 Random UUID)))
+   (java.time Instant)
+   (java.util Base64 Random UUID)
+   (javax.crypto Mac)
+   (javax.crypto.spec SecretKeySpec)))
 
 ;; --- credentials
 
@@ -55,17 +59,32 @@
 (defn same? [^String a ^String b]
   (boolean (and a b (MessageDigest/isEqual (.getBytes a "UTF-8") (.getBytes b "UTF-8")))))
 
+(defn totp
+  "Time-based one-time password (RFC 6238; HMAC-SHA1, 30 s steps, 6 digits) of `secret` (bytes) at epoch second `t`."
+  [^bytes secret t]
+  (let [h (.doFinal (doto (Mac/getInstance "HmacSHA1") (.init (SecretKeySpec. secret "HmacSHA1")))
+                    (.array (.putLong (ByteBuffer/allocate 8) (quot t 30))))
+        o (bit-and (aget h 19) 0xf)
+        n (reduce (fn [acc i] (bit-or (bit-shift-left acc 8) (bit-and (aget h (+ o i)) 0xff))) 0 (range 4))]
+    (format "%06d" (mod (bit-and n 0x7fffffff) 1000000))))
+
+(defn check-otp
+  "Does `code` match the TOTP of `secret` at epoch second `t`, or one step before or after it."
+  [secret code t]
+  (boolean (and secret (some #(same? (totp secret (+ t (* 30 %))) (str code)) [-1 0 1]))))
+
 ;; --- registry
 
 (defn entity
   "Registry entry of `m`; a plain :password is replaced by its bcrypt hash."
-  [{:keys [id type roles status password password-hash federated] :as m}]
+  [{:keys [id type roles status password password-hash federated otp-secret] :as m}]
   {:id id
    :type (keyword type)
    :name (or (:name m) id)
    :roles (vec roles)
    :status (or status :active)
    :password-hash (or password-hash (some-> password hash-password))
+   :otp-secret otp-secret
    :federated (vec federated)})
 
 (defn client
@@ -83,7 +102,8 @@
   "Entities and clients of lab.cast: people with the public web client, machines
    with their confidential clients."
   []
-  {:entities (vec (pmap entity (concat (cast/people) cast/machines)))
+  {:entities (vec (pmap #(entity (cond-> % (= :HUMAN (:type %)) (assoc :otp-secret (cast/otp-secret (:id %)))))
+                        (concat (cast/people) cast/machines)))
    :clients (into [(client cast/web-client)]
                   (for [{:keys [id]} cast/machines]
                     (client {:id id :type :confidential :secret (cast/secret id)})))})
@@ -220,6 +240,7 @@
 (def messages
   {"invalid_credentials" "Wrong username or password."
    "unknown_entity" "Wrong username or password."
+   "invalid_otp" "Wrong or missing code."
    "disabled" "This account is disabled."})
 
 (defn page
@@ -236,6 +257,8 @@
         "<input type=\"hidden\" name=\"txn\" value=\"" (esc txn-id) "\">"
         "<p><label>Username<br><input name=\"username\" autocomplete=\"username\" required></label></p>"
         "<p><label>Password<br><input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label></p>"
+        (when (:mfa t)
+          "<p><label>Code of the second factor<br><input name=\"otp\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required></label></p>")
         "<p><button>Sign in</button></p></form>"
         (str/join (for [p (sort (keys (:providers idp)))]
                     (str "<p><a href=\"/federation/" (codec/url-encode p) "/start?txn=" (codec/url-encode txn-id)
@@ -259,14 +282,15 @@
    :token_endpoint_auth_methods_supported ["none" "client_secret_basic" "client_secret_post"]
    :subject_types_supported ["public"]
    :id_token_signing_alg_values_supported ["RS256"]
+   :acr_values_supported ["mfa"]
    :scopes_supported ["openid" "profile"]
-   :claims_supported ["iss" "sub" "aud" "iat" "exp" "nonce" "name" "entity_type"]})
+   :claims_supported ["iss" "sub" "aud" "iat" "exp" "nonce" "name" "entity_type" "acr" "amr"]})
 
 (defn authorize
   "Validates the request and opens a sign-in transaction. Unknown client or
    redirect URI -> 400; other errors go back to the client (RFC 6749 4.1.2.1)."
   [idp {:keys [params]}]
-  (let [{:strs [response_type client_id redirect_uri state code_challenge code_challenge_method scope nonce]} params
+  (let [{:strs [response_type client_id redirect_uri state code_challenge code_challenge_method scope nonce acr_values]} params
         c (get @(:clients idp) client_id)]
     (cond
       (not (and c (some #{redirect_uri} (:redirect-uris c))))
@@ -281,18 +305,20 @@
       :else
       (let [txn (put! (:txns idp) (random-token 16)
                       {:client_id client_id :redirect_uri redirect_uri :state state
-                       :code_challenge code_challenge :scope (scope-of scope) :nonce nonce}
+                       :code_challenge code_challenge :scope (scope-of scope) :nonce nonce
+                       :mfa (boolean (some #{"mfa"} (str/split (str acr_values) #"\s+")))}
                       txn-ttl)]
         (redirect (str "/oauth/login?txn=" txn))))))
 
 (defn finish!
   "Ends sign-in transaction `txn` for entity `e` with a single-use code bound to
-   the txn's client, redirect URI, PKCE challenge, scope and nonce. Returns the
+   the txn's client, redirect URI, PKCE challenge, scope and nonce, and to
+   `proof` ({:acr :amr}, how the person proved their identity) when given. Returns the
    client redirect URL, or nil when the txn is gone."
-  [idp txn e external-issuer]
+  [idp txn e external-issuer & [proof]]
   (when-let [t (take-live! (:txns idp) txn)]
     (let [code (put! (:codes idp) (random-token)
-                     (assoc (select-keys t [:client_id :redirect_uri :code_challenge :scope :nonce])
+                     (assoc (merge (select-keys t [:client_id :redirect_uri :code_challenge :scope :nonce]) proof)
                             :entity_id (:id e) :idp external-issuer)
                      (:code-ttl idp))]
       (with-query (:redirect_uri t) {"code" code "state" (:state t)}))))
@@ -304,9 +330,11 @@
       (error-page 400 "Unknown or expired sign-in request."))))
 
 (defn login
-  "Password sign-in of a transaction. JSON (Accept: application/json) or HTML/302."
+  "Password sign-in of a transaction; when the authorization request asked for acr_values=mfa also the code of the
+   second factor (`otp`, TOTP at the time of the request), and the token then says so (acr \"mfa\", amr pwd and otp).
+   JSON (Accept: application/json) or HTML/302."
   [idp {:keys [params headers] :as req}]
-  (let [{:strs [txn username password]} params
+  (let [{:strs [txn username password otp]} params
         json? (str/includes? (str (get headers "accept")) "application/json")
         t (live (:txns idp) txn)
         e (get @(:entities idp) username)
@@ -314,16 +342,19 @@
         reason (cond (nil? t) "invalid_txn"
                      (nil? e) "unknown_entity"
                      (not ok-password?) "invalid_credentials"
-                     (not= :active (:status e)) "disabled")
-        url (when-not reason (finish! idp txn e nil))
+                     (not= :active (:status e)) "disabled"
+                     (and (:mfa t) (not (check-otp (:otp-secret e) otp (.getEpochSecond (Instant/parse (:ts (::ctx req))))))) "invalid_otp")
+        url (when-not reason (finish! idp txn e nil (when (:mfa t) {:acr "mfa" :amr ["pwd" "otp"]})))
         reason (or reason (when-not url "invalid_txn"))]
     (log! idp req {:event "auth.login" :outcome (if reason "failure" "success") :reason reason
-                   :client_id (:client_id t) :entity_id username :entity_type (type-name e)})
+                   :client_id (:client_id t) :entity_id username :entity_type (type-name e)
+                   :acr (when (:mfa t) "mfa")})
     (cond
       url (if json? (json-resp 200 {:ok true :redirect url}) (redirect url))
       json? (let [[status error] (case reason
                                    "invalid_txn" [400 "invalid_request"]
                                    "disabled" [403 "access_denied"]
+                                   "invalid_otp" [401 "invalid_otp"]
                                    [401 "invalid_credentials"])]
               (json-resp status {:ok false :error error}))
       (= reason "invalid_txn") (error-page 400 "Unknown or expired sign-in request.")
@@ -362,7 +393,7 @@
                                (same? (s256 code_verifier) (:code_challenge g)))) "invalid_verifier"
                      (nil? e) "unknown_entity"
                      (not= :active (:status e)) "disabled")]
-    (cond-> {:entity e :scope (:scope g) :nonce (:nonce g) :idp (:idp g)}
+    (cond-> {:entity e :scope (:scope g) :nonce (:nonce g) :idp (:idp g) :acr (:acr g) :amr (:amr g)}
       reason (assoc :error "invalid_grant" :reason reason))))
 
 (defn client-grant
@@ -376,20 +407,22 @@
 
 (defn tokens
   "Signed access token (and id_token for an openid code grant) for entity `e`."
-  [idp grant c {e :entity external :idp :keys [scope nonce]}]
+  [idp grant c {e :entity external :idp :keys [scope nonce acr amr]}]
   (let [now (quot (now-ms) 1000)
         exp (+ now (:token-ttl idp))
         jti (str (UUID/randomUUID))
         access (cond-> {:iss (:issuer idp) :sub (:id e) :aud (:audience idp) :iat now :exp exp :jti jti
                         :client_id (:id c) :entity_type (type-name e) :roles (:roles e) :scope scope}
-                 external (assoc :idp external))]
+                 external (assoc :idp external)
+                 acr (assoc :acr acr :amr amr))]
     {:jti jti
      :body (cond-> {:access_token (jwt/sign (:signer idp) access) :token_type "Bearer"
                     :expires_in (:token-ttl idp) :scope scope}
              (and (= grant "authorization_code") ((scopes scope) "openid"))
              (assoc :id_token (jwt/sign (:signer idp) (cond-> {:iss (:issuer idp) :sub (:id e) :aud (:id c) :iat now :exp exp
                                                                :name (:name e) :entity_type (type-name e)}
-                                                        nonce (assoc :nonce nonce)))))}))
+                                                        nonce (assoc :nonce nonce)
+                                                        acr (assoc :acr acr :amr amr)))))}))
 
 (defn token
   "Token endpoint: authorization_code (PKCE S256) and client_credentials."

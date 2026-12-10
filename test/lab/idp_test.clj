@@ -97,12 +97,12 @@
 
 (defn evs [event] (filter #(= event (:event %)) (events/events)))
 
-(defn authorize! [b {:keys [client-id challenge state nonce scope headers]
+(defn authorize! [b {:keys [client-id challenge state nonce scope headers acr-values]
                      :or {client-id (:id cast/web-client) scope "openid"}}]
   (req! {:url (str b "/oauth/authorize") :headers headers
          :query-params (into {} (remove (comp nil? val))
                              {"response_type" "code" "client_id" client-id "redirect_uri" redirect-uri
-                              "state" state "nonce" nonce "scope" scope
+                              "state" state "nonce" nonce "scope" scope "acr_values" acr-values
                               "code_challenge" challenge "code_challenge_method" (when challenge "S256")})}))
 
 (defn login! [b txn username password & [headers]]
@@ -415,3 +415,42 @@
         (is (= ["provider_error" "access_denied"] ((juxt :reason :detail) (last (evs "auth.federation")))))))
     (is (= ["discovery_issuer_mismatch" "unknown_provider" "invalid_txn" "invalid_state" "provider_error"]
            (map :reason (evs "auth.federation"))))))
+
+(deftest second-factor
+  (let [{:keys [id password]} (first (cast/people))
+        at (.getEpochSecond (java.time.Instant/parse sim-time))
+        code (fn [t] (idp/totp (cast/otp-secret id) t))
+        sign-in (fn [acr-values otp]
+                  (let [verifier (idp/random-token)
+                        a (authorize! base {:challenge (idp/s256 verifier) :state "s" :nonce "n" :acr-values acr-values :headers browser})
+                        l (req! {:url (str base "/oauth/login") :method :post :headers (assoc browser "Accept" "application/json")
+                                 :form-params (cond-> {"txn" (get (query (location a)) "txn") "username" id "password" password}
+                                                otp (assoc "otp" otp))})]
+                    {:status (:status l) :error (:error (body l))
+                     :claims (when (= 200 (:status l))
+                               (let [t (body (exchange! (code-of (:redirect (body l))) verifier {:headers browser}))]
+                                 {:access (verify (:access_token t))
+                                  :id (jwt/verify (:id_token t) (jwt/fetch-jwks (str base "/jwks.json")) {:iss base :aud (:id cast/web-client)})}))}))]
+    (testing "RFC 6238 test vectors (SHA-1, key 12345678901234567890, last six digits)"
+      (is (= ["287082" "081804" "050471" "005924" "279037" "353130"]
+             (map #(idp/totp (.getBytes "12345678901234567890") %) [59 1111111109 1111111111 1234567890 2000000000 20000000000]))))
+    (testing "without acr_values the password is enough and the tokens say nothing about a second factor"
+      (let [r (sign-in nil nil)]
+        (is (= 200 (:status r)))
+        (is (not-any? #(contains? % :acr) (vals (:claims r))))))
+    (testing "with acr_values=mfa the code is required: missing, wrong and two steps old are refused"
+      (doseq [otp [nil "000000" (code (- at 60))]]
+        (is (= [401 "invalid_otp"] ((juxt :status :error) (sign-in "mfa" otp))) (str "otp " otp)))
+      (is (= #{"invalid_otp"} (set (map :reason (filter #(= "failure" (:outcome %)) (evs "auth.login")))))))
+    (testing "the current code and the one of the step before are accepted, and both tokens say acr mfa, amr pwd and otp"
+      (doseq [otp [(code at) (code (- at 30))]]
+        (let [r (sign-in "mfa" otp)]
+          (is (= 200 (:status r)))
+          (is (every? #(= ["mfa" ["pwd" "otp"]] ((juxt :acr :amr) %)) (vals (:claims r)))))))
+    (testing "the sign-in is logged with its level"
+      (is (= "mfa" (:acr (last (filter #(= "success" (:outcome %)) (evs "auth.login")))))))
+    (testing "the wrong password is refused before the code matters"
+      (let [verifier (idp/random-token)
+            a (authorize! base {:challenge (idp/s256 verifier) :acr-values "mfa" :headers browser})
+            l (login! base (get (query (location a)) "txn") id "wrong" browser)]
+        (is (= [401 "invalid_credentials"] [(:status l) (:error (body l))]))))))

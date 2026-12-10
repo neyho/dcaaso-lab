@@ -79,6 +79,26 @@
       (is (= ["CHALLENGE" {:level "entity" :key "ana"}] ((juxt :decision :profile) (engine/decide r ana si))))
       (is (= {:level "type" :key "HUMAN"} (:profile (engine/decide r accountant si)))))))
 
+(deftest step-up
+  (let [mfa (assoc ana :acr "mfa" :amr ["pwd" "otp"])
+        abroad (assoc office :country "NG")
+        two (assoc office :country "NG" :site "Lagos")]
+    (testing "a CHALLENGE is answered by a token that says a second factor was given, and the reasons stay"
+      (is (= "CHALLENGE" (:decision (engine/decide rules ana abroad))))
+      (let [r (engine/decide rules mfa abroad)]
+        (is (= "ALLOW" (:decision r)))
+        (is (= ["unusual-country" "step-up"] (rule-names r)))))
+    (testing "a token with another acr does not answer it"
+      (is (= "CHALLENGE" (:decision (engine/decide rules (assoc ana :acr "pwd") abroad)))))
+    (testing "DENY and what the role does not grant stay denied, a usual request has no step-up reason"
+      (is (= "DENY" (:decision (engine/decide learned mfa two))))
+      (is (= ["unusual-country" "unusual-site"] (rule-names (engine/decide learned mfa two))))
+      (is (= "DENY" (:decision (engine/decide rules mfa (assoc abroad :resource "/api/resource-02")))))
+      (is (= [] (rule-names (engine/decide rules mfa office)))))
+    (testing "a risk that asks for a CHALLENGE is answered as well, a risk that asks for DENY is not"
+      (is (= "ALLOW" (:decision (engine/decide rules mfa (assoc office :risk 0.75)))))
+      (is (= "DENY" (:decision (engine/decide rules mfa (assoc office :risk 0.95))))))))
+
 (deftest hours
   (is (= 9 (engine/hour "2026-10-05T09:59:59Z")))
   (is (= 7 (engine/hour "2026-10-05T09:30:00+02:00")))

@@ -86,3 +86,8 @@
 (def redirect-uri (first (:redirect-uris web-client)))
 
 (defn secret [client-id] (str "lab-secret-" client-id))
+
+(defn otp-secret
+  "Key of the second factor (TOTP, lab.idp/totp) of a person: derived from the id like the password, never stored in the dataset."
+  [id]
+  (.getBytes (str "lab-otp-" id) "UTF-8"))

@@ -76,9 +76,9 @@ the mode.
 | `lab.ctx` | shared | request context (simulated time, request id, ip, device, site, country); trusted proxies are loopback or the CIDR ranges of `LAB_TRUSTED_PROXIES` |
 | `lab.geo` | shared | simulated sites, each owning a /16 of 100.64.0.0/10 |
 | `lab.jwt` | shared | RS256 signing, JWKS, verification, JWKS cache |
-| `lab.cast` | shared | the population read from `data/population.csv` (A1-DS-IAM-01): 32 people, svc-01 (MICROSERVICE), agt-01 (AI_AGENT), 4 external users; web client; credentials derived from the id |
-| `lab.idp` | 1.2 | identity provider: one registry for the three entity types, authorization code + PKCE, client credentials, OIDC federation (another lab IdP, Entra ID), just-in-time registration |
-| `lab.engine` | 1.3 | pure `decide` (access, context profile, risk), HTTP `/decide` and `/health`, profile proposal, confirmation and rejection (over HTTP at the trusted caller's X-Sim-Time; a rejected proposal cannot be confirmed) |
+| `lab.cast` | shared | the population read from `data/population.csv` (A1-DS-IAM-01): 32 people, svc-01 (MICROSERVICE), agt-01 (AI_AGENT), 4 external users; web client; credentials derived from the id; second-factor keys derived from the id |
+| `lab.idp` | 1.2 | identity provider: one registry for the three entity types, authorization code + PKCE, client credentials, OIDC federation (another lab IdP, Entra ID), just-in-time registration; second factor (TOTP, RFC 6238) when the authorization request has `acr_values=mfa`: the tokens then carry `acr` `mfa` and `amr` `pwd`, `otp` |
+| `lab.engine` | 1.3 | pure `decide` (access, context profile, risk), HTTP `/decide` and `/health`, profile proposal, confirmation and rejection (over HTTP at the trusted caller's X-Sim-Time; a rejected proposal cannot be confirmed); a CHALLENGE is answered by a token with `acr` `mfa` (ALLOW with the reasons and the rule `step-up`), a DENY is not |
 | `lab.gateway` | 1.3 | enforcement point in front of the service; engine in-process or over HTTP; a path with a dot segment, an empty segment or a percent-encoded `.`, `/` or `\` gets 400 `invalid_path` before the token and permission checks (logged `denied`/`invalid_path`, never forwarded); proactive and passive mode, decision log (1.5) |
 | `lab.service` | 1.3 | test API with static synthetic data and no security logic |
 | `lab.forest` | 1.4 | Isolation Forest (Liu, Ting, Zhou 2008), deterministic for a seed; `:constant-split` `:both` (default: a constant attribute isolates any other value) or `:one-sided` (the paper: only smaller values) |
