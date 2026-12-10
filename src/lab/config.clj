@@ -7,6 +7,9 @@
      LAB_TRUSTED_PROXIES  addresses or CIDR ranges whose X-Forwarded-For, X-Request-Id and X-Sim-Time headers are
                           taken as given (default: loopback)
      LAB_RUNS_DIR         where runs write their files (default runs)
+     LAB_SERVICE_DELAY_MS how long the test service takes to answer (default 0)
+     LAB_DETECTOR_POLL_MS how often the detector reads new events (default 200)
+     LAB_NOTIFY_WEBHOOK   URL the notifications are posted to, besides notifications.ndjson (default none)
    Entra ID settings come from ENTRA_* and stay nil until the app is registered in the tenant."
   (:require
    [clojure.string :as str]))

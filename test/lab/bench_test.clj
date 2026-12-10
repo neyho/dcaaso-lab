@@ -38,6 +38,10 @@
       (is (= 6 (count (:gateway r))))
       (is (every? #(= {"200" 10} (:outcomes %)) (:gateway r)))
       (is (every? (comp ordered? :ms) (:gateway r))))
+    (testing "the gateway against a service that takes time: every cell answers 200, the service takes at least its delay"
+      (is (= 8 (count (:gateway-delay r))) "two delays x two targets x two concurrency levels")
+      (is (every? #(= {"200" 10} (:outcomes %)) (:gateway-delay r)))
+      (is (every? #(>= (get-in % [:ms :median]) (:service-delay-ms %)) (:gateway-delay r))))
     (testing "detector timed on the bench's own traffic"
       (is (pos? (get-in r [:detector :rows])))
       (is (ordered? (get-in r [:detector :score :us]))))

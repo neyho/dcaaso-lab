@@ -35,7 +35,7 @@
                                     {:port (config/get-in-config :idp :port) :issuer (config/url :idp)
                                      :providers (idp/providers (config/url :external) (config/url :idp))})))
    "engine" (fn [dir] (engine/start! {:port (config/get-in-config :engine :port) :events-fn #(events/read-dir dir)}))
-   "service" (fn [_] (service/start! {}))
+   "service" (fn [_] (service/start! {:delay-ms (some-> (config/env "LAB_SERVICE_DELAY_MS") parse-long)}))
    "gateway" (fn [dir] (gateway/start! {:decision-log (ms/open-log (io/file dir "decisions.ndjson"))}))
    "detector" (fn [dir] (detector/start! dir {:poll-ms (or (some-> (config/env "LAB_DETECTOR_POLL_MS") parse-long) 200)}))
    "ui" (fn [dir] (ui/start! {:dir dir}))})

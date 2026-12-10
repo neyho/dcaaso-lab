@@ -24,7 +24,9 @@
    [lab.gateway :as gateway]
    [lab.geo :as geo]
    [lab.idp :as idp]
+   [lab.meta-security :as ms]
    [lab.run :as run]
+   [lab.service :as service]
    [lab.sim :as sim]
    [lab.system :as system]
    [ring.util.codec :as codec])
@@ -38,10 +40,11 @@
 
 (def defaults
   "Requests per cell (:n), warm-up requests per cell (discarded), concurrency
-   levels, the API resource of the decision and gateway parts, and the port of
-   the second gateway (engine in-process)."
+   levels, the delays of the test service in the part that measures the gateway against a service that does some
+   work, the API resource of the decision and gateway parts, and the port of the second gateway (engine in-process)."
   {:n {:warmup 100 :pkce 300 :client-credentials 1000 :decision 10000 :decide-http 2000 :gateway 3000 :scoring-passes 5}
    :concurrency {:auth [1 8] :decision [1 8] :decide-http [1 8 32] :gateway [1 8 32 64]}
+   :service-delay-ms [5 20]
    :resource "/api/me"
    :gateway-inproc-port 8106})
 
@@ -223,6 +226,32 @@
            (do (events/clear!)
                (assoc (measure! (:warmup n) (:gateway n) c #(:status (send! (req base %)))) :target target))))))
 
+(defn gateway-delay-part
+  "The overhead of the gateway (engine over HTTP) against a test service that takes `delay` ms to answer, for each
+   of :service-delay-ms; a service and a gateway are started for each, on ports from `port`, and stopped."
+  [{:keys [engine-url idp-url]} dir port {:keys [n concurrency resource service-delay-ms]} users]
+  (let [k (count users)
+        req (fn [base j]
+              (let [{:keys [person token]} (nth users (mod j k))]
+                {:url (str base resource)
+                 :headers (merge (headers-of person) {"Authorization" (str "Bearer " token) "X-Entity-Id" (:id person)})}))]
+    (vec (mapcat
+          (fn [[i delay]]
+            (let [svc-port (+ port (* 2 i))
+                  svc (service/start! {:port svc-port :delay-ms delay})
+                  log (ms/open-log (io/file dir (str "decisions-delay-" delay ".ndjson")))
+                  gw (gateway/start! {:port (inc svc-port) :upstream (system/base svc-port) :engine-url engine-url
+                                      :jwks-url (str idp-url "/jwks.json") :issuer idp-url :decision-log log})]
+              (try
+                (vec (for [c (:gateway concurrency)
+                           [target base] [["service direct" (system/base svc-port)]
+                                          ["gateway, engine over HTTP" (system/base (inc svc-port))]]]
+                       (do (events/clear!)
+                           (assoc (measure! (:warmup n) (:gateway n) c #(:status (send! (req base %))))
+                                  :target target :service-delay-ms delay))))
+                (finally ((:stop gw)) ((:stop svc)) (ms/close-log log)))))
+          (map-indexed vector service-delay-ms)))))
+
 (defn test-start
   "Test-day start of the run that wrote `events-file`, from its results.edn."
   [events-file]
@@ -288,7 +317,7 @@
 (defn by-conc [rs target] (into {} (for [r rs :when (= target (:target r))] [(:concurrency r) r])))
 
 (defn report
-  [{:keys [id machine setup auth decision gateway detector wall-s]}]
+  [{:keys [id machine setup auth decision gateway gateway-delay detector wall-s]}]
   (let [direct (by-conc gateway "service direct")]
     (str
      "# DCAASO A1 lab bench `" id "`\n\n"
@@ -301,7 +330,7 @@
      "Setup: all lab components and the load generator in one JVM on loopback (lab.system on ports "
      (str/join ", " (for [[k v] (:ports setup)] (str (name k) " " v)))
      "). Load generator: " (:client setup) "; each of `conc.` threads sends its next request when the previous one returns "
-     "(closed loop), latency measured at the client. " (:server setup) ". Event log: " (:event-log setup)
+     "(closed loop), latency measured at the client. " (:server setup) ". Event log: " (:event-log setup) (when (:decision-log setup) (str ". Decision log: " (:decision-log setup)))
      ". bcrypt cost " (:bcrypt-cost setup) ". Each cell: " (get-in setup [:n :warmup])
      " warm-up requests at the same concurrency (discarded), then N measured. Nearest-rank percentiles.\n\n"
      "## Authentication (lab IdP, ms)\n\n"
@@ -327,6 +356,21 @@
                              "—"
                              (str (run/f3 (- (get-in r [:ms :median]) (get-in d [:ms :median]))) " / "
                                   (run/f3 (- (get-in r [:ms :p95]) (get-in d [:ms :p95]))))))))
+     "\n\n## Gateway overhead against a service that takes time to answer (GET " (:resource setup) ", ms)\n\n"
+     "The same measurement with a test service that waits " (str/join " and " (map str (distinct (map :service-delay-ms gateway-delay)))) " ms before it answers, "
+     "to put the overhead next to the time a service takes to do some work. Overhead % is the median overhead over the median of the service called directly.\n\n"
+     (run/md-table (conj lat-header "overhead median / p95 vs direct" "overhead %")
+                   (for [r gateway-delay
+                         :let [d (first (filter #(and (= "service direct" (:target %)) (= (:concurrency r) (:concurrency %))
+                                                      (= (:service-delay-ms r) (:service-delay-ms %))) gateway-delay))]]
+                     (conj (lat-row (str (:target r) ", service " (:service-delay-ms r) " ms") r :ms)
+                           (if (= "service direct" (:target r))
+                             "—"
+                             (str (run/f3 (- (get-in r [:ms :median]) (get-in d [:ms :median]))) " / "
+                                  (run/f3 (- (get-in r [:ms :p95]) (get-in d [:ms :p95])))))
+                           (if (= "service direct" (:target r))
+                             "—"
+                             (format "%.1f %%" (* 100.0 (/ (- (get-in r [:ms :median]) (get-in d [:ms :median])) (get-in d [:ms :median]))))))))
      "\n\n## Detector (lab.anomaly, µs per event)\n\n"
      (if-not detector
        "Not measured (no events).\n"
@@ -362,13 +406,17 @@
    traffic does. :n and :concurrency override `defaults`. Returns the results."
   [{:keys [id ports runs-dir events-file] :as opts}]
   {:pre [(string? id)]}
-  (let [{:keys [n concurrency resource gateway-inproc-port]} (merge-with #(if (map? %1) (merge %1 %2) %2) defaults
+  (let [{:keys [n concurrency resource gateway-inproc-port service-delay-ms]} (merge-with #(if (map? %1) (merge %1 %2) %2) defaults
                                                                          (select-keys opts (keys defaults)))
         params {:n n :concurrency concurrency :resource resource}
         dir (io/file (or runs-dir (config/get-in-config :runs-dir)) id)
         t0 (System/nanoTime)
-        sys (system/start! {:ports ports})
-        inproc (gateway/start! {:port gateway-inproc-port :upstream (get-in sys [:urls :service]) :engine (:engine sys)})
+        _ (doseq [f ["decisions.ndjson" "decisions-inproc.ndjson"]] (io/delete-file (io/file dir f) true))
+        log (ms/open-log (io/file dir "decisions.ndjson"))
+        log-inproc (ms/open-log (io/file dir "decisions-inproc.ndjson"))
+        sys (system/start! {:ports ports :decision-log log})
+        inproc (gateway/start! {:port gateway-inproc-port :upstream (get-in sys [:urls :service]) :engine (:engine sys)
+                                :decision-log log-inproc})
         inproc-url (system/base gateway-inproc-port)
         people (cast/people)]
     (try
@@ -381,6 +429,9 @@
             decision (decision-part sys params users)
             _ (events/clear!)
             gw (gateway-part (:urls sys) inproc-url params users)
+            _ (events/clear!)
+            gw-delay (gateway-delay-part {:engine-url (get-in sys [:urls :engine]) :idp-url (get-in sys [:urls :idp])} dir
+                                         (+ gateway-inproc-port 10) (assoc params :service-delay-ms service-delay-ms) users)
             _ (events/clear!)
             file? (and events-file (.exists (io/file events-file)))
             detector (some-> (detector-part (if file? (events/read-file events-file) own-evs)
@@ -395,12 +446,14 @@
                               :client "JDK java.net.http.HttpClient, HTTP/1.1, keep-alive, no redirects"
                               :server "http-kit 2.8.0 servers (JDK 21: one virtual thread per request)"
                               :event-log (if (:file @events/state) "in memory and NDJSON file" "in memory only (no file)")
+                              :decision-log "gateway decisions: hash-chained NDJSON file, written before the request is forwarded (lab.meta-security)"
                               :bcrypt-cost idp/work-factor
                               :rules-version (:version @(get-in sys [:engine :rules]))
                               :people (count users)})
                :auth auth
                :decision decision
                :gateway gw
+               :gateway-delay gw-delay
                :detector detector
                :wall-s (/ (- (System/nanoTime) t0) 1e9)}]
         (io/make-parents (io/file dir "bench.edn"))
@@ -410,6 +463,8 @@
       (finally
         ((:stop inproc))
         (system/stop! sys)
+        (ms/close-log log)
+        (ms/close-log log-inproc)
         (events/clear!)))))
 
 (defn -main
