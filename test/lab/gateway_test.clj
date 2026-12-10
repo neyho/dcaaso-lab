@@ -9,6 +9,7 @@
    [lab.events :as events]
    [lab.gateway :as gateway]
    [lab.jwt :as jwt]
+   [lab.meta-security :as ms]
    [lab.service :as service]
    [org.httpkit.client :as client]
    [org.httpkit.server :as http]))
@@ -141,3 +142,105 @@
       (finally
         (run! #((:stop %)) [gw-down gw gw-http eng-http svc])
         (jwks-stop)))))
+
+;; --- Meta-Security: passive mode
+
+(defn await-mode [gw mode ms-max]
+  (let [t0 (System/currentTimeMillis)]
+    (loop []
+      (cond (= mode (gateway/mode gw)) true
+            (> (- (System/currentTimeMillis) t0) ms-max) false
+            :else (do (Thread/sleep 25) (recur))))))
+
+(def late "2026-10-05T23:10:00Z")
+
+(defn mode-changes [] (filterv #(= "meta.mode_changed" (:event %)) (events/events)))
+
+(deftest passive-mode
+  (let [s (jwt/signer)
+        jwks-stop (http/run-server (fn [_] {:status 200 :headers {"Content-Type" "application/json"}
+                                            :body (json/write-value-as-string (jwt/jwks s))})
+                                   {:ip "127.0.0.1" :port 18206})
+        svc (service/start! {:port 18211})
+        engine-opts {:port 18212 :rules rules :jwks (jwt/jwks s) :issuer iss}
+        eng (atom (engine/start! engine-opts))
+        log (ms/open-log nil)
+        gw (gateway/start! {:port 18213 :upstream "http://127.0.0.1:18211" :engine-url "http://127.0.0.1:18212"
+                            :jwks-url (str iss "/jwks.json") :issuer iss :timeout-ms 300 :probe-ms 100 :decision-log log})
+        t (token s {})]
+    (events/clear!)
+    (try
+      (testing "engine up: proactive, the engine decides (CHALLENGE for an unusual hour)"
+        (is (= 200 (:status (call 18213 "/api/me" {:token t}))))
+        (is (= 401 (:status (call 18213 "/api/me" {:token t :ts late}))))
+        (is (= :proactive (gateway/mode gw))))
+      ((:stop @eng))
+      (testing "engine down: the first request switches to passive and is decided there"
+        (let [r (call 18213 "/api/me" {:token t :ts late :rid "p1"})]
+          (is (= 200 (:status r)) "context is not used in passive mode: the unusual hour is allowed")
+          (is (= :passive (gateway/mode gw)))
+          (is (= [["proactive" "passive" "no_response"]] (map (juxt :from :to :reason) (mode-changes))))))
+      (testing "passive: only what the copy of the rules grants, never CHALLENGE"
+        (let [denied (call 18213 "/api/resource-02" {:token t :rid "p2"})]
+          (is (= [403 "access_denied" "passive" ["passive-not-permitted"]]
+                 [(:status denied) (-> denied :body :error) (-> denied :body :mode) (mapv :rule (-> denied :body :reasons))])))
+        (is (= 401 (:status (call 18213 "/api/me" {:token (token (jwt/signer) {}) :rid "p3"}))) "a token this gateway cannot verify")
+        (is (= 401 (:status (call 18213 "/api/me" {:rid "p4"}))) "no token")
+        (is (= 200 (:status (call 18213 "/api/resource-04/me" {:token t :ts late :rid "p5"}))))
+        (is (= 1 (count (mode-changes))) "one switch, not one per request"))
+      (reset! eng (engine/start! engine-opts))
+      (testing "engine back: the probe returns the gateway to proactive, once, and the engine decides again"
+        (is (await-mode gw :proactive 3000))
+        (is (= [["proactive" "passive"] ["passive" "proactive"]] (map (juxt :from :to) (mode-changes))))
+        (is (= 401 (:status (call 18213 "/api/me" {:token t :ts late :rid "p6"})))))
+      (testing "decision log: a decision for every /api request, the switches, an intact chain"
+        (let [es (ms/entries log)
+              rids (map :request_id (gateway-events))]
+          (is (= {:ok true :n (count es)} (ms/verify-chain es)))
+          (is (= 1.0 (:share (ms/coverage es rids))))
+          (is (= (count (gateway-events)) (count (filter #(= "decision" (:kind %)) es))))
+          (is (= ["mode_change" "mode_change"] (map :kind (remove #(= "decision" (:kind %)) es))))
+          (is (= {"p1" ["passive" "passive" "ALLOW"] "p2" ["passive" "passive" "DENY"] "p4" ["passive" "gateway" "DENY"]
+                  "p6" ["proactive" "engine" "CHALLENGE"]}
+                 (into {} (for [e es :when (#{"p1" "p2" "p4" "p6"} (:request_id e))]
+                            [(:request_id e) [(:mode e) (:decided_by e) (:decision e)]]))))
+          (is (= ["passive-not-permitted"] (:reasons (first (filter #(= "p2" (:request_id %)) es)))))))
+      (testing "gateway.request events say in which mode the request was decided"
+        (is (= {"p1" "passive" "p2" "passive" "p6" "proactive"}
+               (into {} (for [e (gateway-events) :when (#{"p1" "p2" "p6"} (:request_id e))] [(:request_id e) (:mode e)])))))
+      (finally
+        (run! #((:stop %)) [gw @eng svc])
+        (jwks-stop)))))
+
+(deftest engine-degraded-or-invalid
+  (let [s (jwt/signer)
+        degraded (atom true)
+        eng (engine/start! {:rules rules :jwks (jwt/jwks s) :issuer iss :degraded degraded})
+        svc (service/start! {:port 18211})
+        gw (gateway/start! {:port 18214 :upstream "http://127.0.0.1:18211" :engine eng :probe-ms 100})
+        garbage (http/run-server (fn [{:keys [uri]}] {:status 200 :headers {"Content-Type" "application/json"}
+                                                      :body (if (= uri "/rules") (json/write-value-as-string {:access {:user ["GET /api/me"]}}) "{\"x\":1}")})
+                                 {:ip "127.0.0.1" :port 18215})
+        gw-bad (gateway/start! {:port 18216 :upstream "http://127.0.0.1:18211" :engine-url "http://127.0.0.1:18215"
+                                :jwks-url (str iss "/jwks.json") :issuer iss :probe-ms 100})
+        t (token s {})]
+    (events/clear!)
+    (try
+      (testing "an engine that reports itself degraded: passive, back when it recovers"
+        (is (= 200 (:status (call 18214 "/api/me" {:token t :ts late}))) "passive ALLOW")
+        (is (= [["proactive" "passive" "engine_degraded"]] (map (juxt :from :to :reason) (mode-changes))))
+        (reset! degraded false)
+        (is (await-mode gw :proactive 3000))
+        (is (= 401 (:status (call 18214 "/api/me" {:token t :ts late}))) "the engine decides again: CHALLENGE"))
+      (testing "an engine that answers with something that is not a decision: passive"
+        (let [jwks-stop (http/run-server (fn [_] {:status 200 :headers {"Content-Type" "application/json"}
+                                                  :body (json/write-value-as-string (jwt/jwks s))})
+                                         {:ip "127.0.0.1" :port 18206})]
+          (try
+            (is (= 200 (:status (call 18216 "/api/me" {:token t}))) "the copy of the rules lets /api/me through")
+            (is (= "invalid_response" (:reason (last (mode-changes)))))
+            (is (= :passive (gateway/mode gw-bad)))
+            (finally (jwks-stop)))))
+      (finally
+        (run! #((:stop %)) [gw-bad gw svc])
+        (garbage)))))

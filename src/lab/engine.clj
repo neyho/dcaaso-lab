@@ -227,6 +227,13 @@
              :else (jwt/cached-jwks jwks-url (:kid (jwt/header token))))]
     (jwt/verify token ks (cond-> {:aud audience} issuer (assoc :iss issuer)))))
 
+(defn degraded?
+  "Whether the engine reports itself degraded (its :degraded option, an atom, holds true)."
+  [{:keys [opts]}]
+  (boolean (some-> (:degraded opts) deref)))
+
+(defn health [engine] {:status "ok" :degraded (degraded? engine)})
+
 (defn decision
   "Verifies `token`, decides for `ctx` with the active rules and logs engine.decision.
    An invalid token is DENY with :error \"invalid_token\"."
@@ -242,7 +249,8 @@
                          :reasons [{:rule "invalid-token" :attribute "token" :expected "valid signature, iss, aud, exp" :actual err}]})
                       {:entity_id (:sub claims) :entity_type (:entity_type claims) :client_id (:client_id claims)
                        :jti (:jti claims) :risk risk :rules_version (:version r)})
-        result (assoc result :latency_ms (ms t0))]
+        result (cond-> (assoc result :latency_ms (ms t0))
+                 (degraded? engine) (assoc :degraded true))]
     (events/log! (merge (select-keys ctx context-keys)
                         (select-keys result [:reasons :confidence :entity_id :entity_type :client_id :jti :risk :rules_version :latency_ms])
                         {:event "engine.decision" :component "engine" :outcome (:decision result)
@@ -266,6 +274,7 @@
                 r (decision engine token context)]
             (respond (if (:error r) 401 200) r))
 
+          (and (= request-method :get) (= uri "/health")) (respond 200 (health engine))
           (and (= request-method :get) (= uri "/rules")) (respond 200 @rules)
           (and (= request-method :get) (= uri "/rules/proposals")) (respond 200 (vec (vals @proposals)))
 
@@ -290,7 +299,8 @@
 (defn start!
   "Engine instance {:rules :proposals :opts :stop}; serves HTTP on :port when given.
    Options: :rules (default resources/lab/rules.edn), :jwks-url or :jwks (map or fn),
-   :issuer, :audience, :risk-fn (fn [claims ctx] -> risk 0..1 or nil)."
+   :issuer, :audience, :risk-fn (fn [claims ctx] -> risk 0..1 or nil), :degraded (an atom;
+   while it holds true, decisions and /health say the engine is degraded)."
   [{:keys [port ip rules] :as opts}]
   (let [engine {:rules (atom (or rules (load-rules)))
                 :proposals (atom {})

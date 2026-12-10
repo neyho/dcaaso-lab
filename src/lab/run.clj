@@ -18,6 +18,7 @@
    [lab.engine :as engine]
    [lab.events :as events]
    [lab.features :as features]
+   [lab.meta-security :as ms]
    [lab.sim :as sim]
    [lab.system :as system]
    [org.httpkit.client :as http])
@@ -379,6 +380,14 @@
      "\n\n"
      (ablation-section r)
      (incident-section r)
+     "## Decision log (Meta-Security, 1.5)\n\n"
+     "Every decision of the gateway is written to `decisions.ndjson` before it is carried out, each entry with the SHA-256 of the "
+     "entry before it. " (get-in r [:decision-log :entries]) " entries, hash chain "
+     (if (get-in r [:decision-log :chain :ok]) "intact" "**BROKEN**") "; "
+     (get-in r [:decision-log :coverage :logged]) " of " (get-in r [:decision-log :coverage :requests]) " gateway requests have a decision ("
+     (pct (get-in r [:decision-log :coverage :share])) "). Decided by: "
+     (str/join ", " (for [[k v] (get-in r [:decision-log :by-decider])] (str k " " v))) "; mode changes: "
+     (get-in r [:decision-log :mode-changes]) ".\n\n"
      "## Server-side latency from the event log (ms)\n\n"
      (md-table ["what" "n" "median" "p95" "max"]
                (for [[k {:keys [n median p95 max]}] latencies] [k n (f3 median) (f3 p95) (f3 max)]))
@@ -474,11 +483,12 @@
         _ (assert (.exists plan-file) (str "no plan file " plan-file))
         {:keys [days train_days seed attacks train_attack_days day_dates]} (:header (sim/load-plan plan-file))
         dir (io/file (or runs-dir (config/get-in-config :runs-dir)) run-id)
-        _ (doseq [f ["events.ndjson" "truth.ndjson" "plan.ndjson" "results.edn" "report.md"]] (io/delete-file (io/file dir f) true))
+        _ (doseq [f ["events.ndjson" "truth.ndjson" "plan.ndjson" "results.edn" "report.md" "decisions.ndjson"]] (io/delete-file (io/file dir f) true))
         events-file (events/start-run! dir)
         _ (io/copy plan-file (io/file dir "plan.ndjson"))
         t0 (System/nanoTime)
-        sys (system/start! {:ports ports})
+        decision-log (ms/open-log (io/file dir "decisions.ndjson"))
+        sys (system/start! {:ports ports :decision-log decision-log})
         s (sim/start! {:urls (:urls sys) :plan-file plan-file :truth-file (io/file dir "truth.ndjson") :prefix run-id})
         [train test] (split-at train_days day_dates)
         test-start (str (first test) "T00:00:00Z")
@@ -495,6 +505,7 @@
                       :ports (:ports sys) :entra (boolean (config/entra))
                       :files {:plan (str (io/file dir "plan.ndjson")) :events events-file :truth (str (io/file dir "truth.ndjson"))}}
                      (results sys simulated truth test-start (or detector {}))
+                     {:decision-log (ms/summary decision-log (map :request_id (of-event (events/events) "gateway.request")))}
                      {:wall-s (/ (- (System/nanoTime) t0) 1e9)})]
         (spit (io/file dir "results.edn") (with-out-str (pp/pprint r)))
         (spit (io/file dir "report.md") (report r))
@@ -502,6 +513,7 @@
       (finally
         (sim/stop! s)
         (system/stop! sys)
+        (ms/close-log decision-log)
         (events/stop-run!)))))
 
 (defn -main

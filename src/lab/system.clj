@@ -18,10 +18,11 @@
 
 (defn start!
   "Starts every component, in dependency order. :ports overrides the lab.config
-   ports; :rules and :risk-fn go to the engine. Returns {:ports :urls
+   ports; :rules and :risk-fn go to the engine; :decision-log and :gateway
+   (more gateway options, e.g. :timeout-ms) go to the gateway. Returns {:ports :urls
    <component instance>... :stop}. A component that fails to start stops the
    ones already running."
-  [{:keys [ports rules risk-fn]}]
+  [{:keys [ports rules risk-fn decision-log gateway]}]
   (let [ports (merge (default-ports) ports)
         urls (update-vals ports base)
         starts {:external #(idp/start! (merge (idp/external-seed [(str (:idp urls) "/federation/external/callback")])
@@ -31,7 +32,10 @@
                 :engine #(engine/start! {:port (:engine ports) :rules rules :risk-fn risk-fn
                                          :issuer (:idp urls) :jwks-url (str (:idp urls) "/jwks.json")})
                 :service #(service/start! {:port (:service ports)})
-                :gateway #(gateway/start! {:port (:gateway ports) :upstream (:service urls) :engine-url (:engine urls)})}
+                :gateway #(gateway/start! (merge {:port (:gateway ports) :upstream (:service urls) :engine-url (:engine urls)
+                                                 :jwks-url (str (:idp urls) "/jwks.json") :issuer (:idp urls)
+                                                 :decision-log decision-log}
+                                                gateway))}
         stop-all (fn [system] (doseq [k (reverse components)] (some-> (get-in system [k :stop]) (apply []))))
         system (reduce (fn [system k]
                          (try
