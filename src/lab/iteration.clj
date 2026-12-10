@@ -1,9 +1,9 @@
 (ns lab.iteration
-  "Iterative testing of the detector (sub-activity 1.7). Version 1 is the detector of the ZNS2 report; version 2 adds
-   what an entity reads (lab.features, :feature-set :v2: whether it has requested the resource before, how many
-   different resources it requested in the last ten minutes). Both are trained on the training days of a run and
-   score its test days, from the events and the ground truth the run stored, so the comparison changes nothing but
-   the detector.
+  "Iterative testing of the detector (sub-activity 1.7): variants of the detector of the ZNS2 report (\"v1\"), each
+   trained on the training days of a stored run and scoring its test days, from the events and the ground truth
+   the run stored, so a comparison changes nothing but the variant. Two kinds of variants: a lower threshold (the
+   quantile of the training scores it is taken at) and added features (lab.features :feature-set: whether the
+   entity has requested the resource before, how many different resources it requested in the last ten minutes).
      clojure -M -m lab.iteration [run-id ...]     (default r1 r2 r3)  ->  runs/iteration/{results.edn,report.md}"
   (:require
    [clojure.edn :as edn]
@@ -15,7 +15,7 @@
    [lab.events :as events]
    [lab.run :as run]))
 
-(def versions
+(def variants
   "What is compared: the detector of the ZNS2 report (v1), the same features with a lower threshold (the quantile
    of the training scores that the threshold is taken at), and v1 plus what the entity reads."
   {"v1" {}
@@ -40,17 +40,18 @@
   [run-id]
   (let [{:keys [evs truth test-start]} (load-run run-id)]
     (into (sorted-map)
-          (for [[v opts] versions
+          (for [[v opts] variants
                 :let [d (run/detection evs test-start truth opts)]]
             [v {:evaluation (select-keys (:evaluation d) [:confusion :precision :recall :f1 :fpr :per-scenario])
                 :incidents (run/incidents truth test-start {:forest (:flagged d)} :scenario)
                 :features (count (get-in d [:detector :names]))}]))))
 
 (defn report [results]
-  (str "# DCAASO A1 detector, version 1 and version 2\n\n"
-       "Version 1 is the detector of the ZNS2 report (9 features). Version 2 adds two features from the gateway log: whether the "
-       "entity has requested this resource before, and how many different resources it requested in the last ten minutes. "
-       "Same events, same ground truth, same training days, same forest and threshold rule; only the features differ.\n\n"
+  (str "# DCAASO A1 detector variants\n\n"
+       "v1 is the detector of the ZNS2 report (9 features, threshold at the 0.99 quantile of the training scores). The threshold variants "
+       "change only the quantile. `+ resources_10m` adds how many different resources the entity requested in the last ten minutes, "
+       "`+ new_resource, resources_10m` also adds whether it has requested this resource before (in the last hour). "
+       "Same events, same ground truth, same training days, same forest; only the named setting differs.\n\n"
        (str/join "\n\n"
                  (for [[run-id vs] results
                        :let [scenarios (sort (distinct (mapcat (comp keys :per-scenario :evaluation val) vs)))]]

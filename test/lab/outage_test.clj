@@ -33,5 +33,8 @@
         (is (= (:requests r) (:requests coverage)))
         (is (= 4 mode-changes))
         (is (= (+ (:requests r) 4) entries))))
+    (testing "the two failures do not share requests: their passive decisions are all the passive decisions of the log"
+      (is (= (get-in r [:decision-log :by-decider "passive"])
+             (reduce + (mapcat (comp vals :passive-decisions) [down hang])))))
     (testing "the file on disk verifies as well"
       (is (:ok (ms/verify-chain (ms/read-log (io/file dir "t" "decisions.ndjson"))))))))

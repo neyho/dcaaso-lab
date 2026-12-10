@@ -70,4 +70,10 @@
         (spit (io/file dir "events-x.ndjson") (str (json/write-value-as-string {:event "gateway.request" :component "gateway" :ts "2026-10-05T10:00:00Z"
                                                                                  :request_id "q2" :entity_id "<script>x</script>" :method "GET" :resource "/api/me" :decision "ALLOW"}) "\n"))
         (is (not (str/includes? (:body (request :get "/")) "<script>x"))))
-      (finally ((:stop dash)) ((:stop gw)) ((:stop eng)) ((:stop svc))))))
+      (testing "without the engine the page says so and shows the version of the gateway's copy of the rules"
+        ((:stop eng))
+        (let [body (:body (request :get "/"))]
+          (is (str/includes? body "engine: not reachable"))
+          (is (str/includes? body "The engine is not reachable."))
+          (is (str/includes? body "rules version 1 (the gateway's copy)") "the copy the gateway holds, not a version it has not fetched")))
+      (finally ((:stop dash)) ((:stop gw)) ((:stop svc))))))

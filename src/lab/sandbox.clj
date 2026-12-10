@@ -8,6 +8,7 @@
    [clojure.java.io :as io]
    [clojure.pprint :as pp]
    [clojure.set :as set]
+   [clojure.string :as str]
    [jsonista.core :as json]
    [lab.anomaly :as anomaly]
    [lab.config :as config]
@@ -35,8 +36,13 @@
   "Plays plan data/plan-<run-id>.ndjson against the components at :urls (default: their lab.config URLs): the
    training days, then the profile proposal and its confirmation, then the test days; with :days, only the first
    days of the plan (the proposal then comes after the last of them). Truth goes to truth.ndjson in :dir, a
-   summary to sandbox.edn; the summary."
+   summary to sandbox.edn; the summary. A directory that already holds requests of this plan (an earlier play)
+   is refused: their events would be counted with the new ones."
   [{:keys [run-id days dir urls] :or {urls (urls)}}]
+  (when (some #(some-> (:request_id %) (str/starts-with? (str run-id "-"))) (events/read-dir dir))
+    (throw (ex-info (str "The run directory " dir " already holds requests of plan " run-id " from an earlier play; start from an empty one "
+                         "(docker compose down -v, or kubectl delete -k k8s and apply it again)")
+                    {:dir (str dir) :run-id run-id})))
   (let [plan-file (io/file (str "data/plan-" run-id ".ndjson"))
         {:keys [train_days day_dates]} (:header (sim/load-plan plan-file))
         n (min (or days (count day_dates)) (count day_dates))

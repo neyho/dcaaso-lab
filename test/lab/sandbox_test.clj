@@ -45,6 +45,13 @@
           (is (not (:ok d)))
           (is (= 1 (- (get-in d [:reference :requests]) (get-in d [:reference :same])))))))))
 
+(deftest a-used-run-directory-is-refused
+  (let [dir (.toFile (Files/createTempDirectory "sandbox" (make-array FileAttribute 0)))]
+    (run-one-day dir)
+    (let [e (try (run-one-day dir) nil (catch clojure.lang.ExceptionInfo e e))]
+      (is (some? e) "a second play in the same directory would count the first one's events again")
+      (is (re-find #"empty" (ex-message e))))))
+
 (deftest broken-decision-log-is-not-ok
   (let [dir (.toFile (Files/createTempDirectory "sandbox" (make-array FileAttribute 0)))]
     (run-one-day dir)

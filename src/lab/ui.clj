@@ -82,7 +82,8 @@
        "<p>Gateway: <span class=\"tag" (if (= "passive" (:mode gateway)) " passive" "") "\">"
        (esc (or (:mode gateway) "not reachable")) "</span>"
        (when (:since gateway) (str " since " (esc (:since gateway)))) " &middot; engine: " (esc (if engine (if (:degraded engine) "degraded" "ok") "not reachable"))
-       " &middot; rules version " (esc rules-version) " &middot; decisions logged " (esc (:decisions gateway)) "</p>"
+       " &middot; rules version " (esc (or rules-version (:rules_version gateway))) (when (and gateway (not engine)) " (the gateway's copy)")
+       " &middot; decisions logged " (esc (:decisions gateway)) "</p>"
        "<h2>Notifications</h2>"
        (if (seq notifications)
          (table ["time" "kind" "message"] (for [n (reverse notifications)]
@@ -94,7 +95,7 @@
                 (for [p proposals]
                   [(esc (:id p)) (esc (:created p)) (str (esc (get-in p [:basis :events])) " events, " (esc (get-in p [:basis :entities])) " entities")
                    (esc (count (:changes p))) (proposal-status p) (proposal-form p)]))
-         "<p>None.</p>")
+         (if engine "<p>None.</p>" "<p>The engine is not reachable.</p>"))
        "<h2>Latest decisions</h2>"
        (table ["time" "entity" "request" "decision" "mode" "rule" "ATT&CK"]
               (for [d decisions]

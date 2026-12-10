@@ -53,10 +53,11 @@
     (loop [] (cond (= mode (gateway/mode gw)) true (> (- (now) t0) max-ms) false :else (do (Thread/sleep 10) (recur))))))
 
 (defn- case-result
-  "Measures one failure: the requests between `t-fail` and `t-back` and the first one after the engine is restored."
-  [label records decisions t-fail t-restore]
+  "Measures one failure: the requests sent from `t-fail` until `t-end` (after the engine is back and decided again),
+   and the first one after the engine is restored at `t-restore`."
+  [label records decisions t-fail t-restore t-end]
   (let [by-rid (into {} (map (juxt :request_id identity)) decisions)
-        rs (for [r records :when (>= (:sent r) t-fail)] (assoc r :d (by-rid (:rid r))))
+        rs (for [r records :when (and (>= (:sent r) t-fail) (< (:sent r) t-end))] (assoc r :d (by-rid (:rid r))))
         passive (filter #(= "passive" (:mode (:d %))) rs)
         first-passive (first (filter #(= "passive" (:mode (:d %))) rs))
         back (first (filter #(and (>= (:sent %) t-restore) (= "proactive" (:mode (:d %)))) rs))]
@@ -93,7 +94,7 @@
                     (restore!)
                     (await-mode gw :proactive (+ 3000 timeout-ms probe-ms))
                     (Thread/sleep (long (* 3 gap-ms)))
-                    (swap! cases conj [label t-fail t-restore]))))]
+                    (swap! cases conj [label t-fail t-restore (now)]))))]
     (try
       (Thread/sleep (long warm-ms))
       (let [stub (atom nil)]
@@ -110,7 +111,7 @@
             r {:run-id run-id
                :config {:gateway-timeout-ms timeout-ms :probe-ms probe-ms :outage-ms outage-ms :gap-ms gap-ms}
                :requests (count records)
-               :cases (vec (for [[label t-fail t-restore] @cases] (case-result label records decisions t-fail t-restore)))
+               :cases (vec (for [[label t-fail t-restore t-end] @cases] (case-result label records decisions t-fail t-restore t-end)))
                :decision-log (ms/summary log rids)}]
         (spit (io/file dir "results.edn") (with-out-str (pp/pprint r)))
         (spit (io/file dir "report.md")
@@ -124,7 +125,8 @@
                                     (str "| " (str/join " | " [(:case c) (:requests c) (:switch-ms c) (:first-request-ms c) (:back-ms c)
                                                                 (pr-str (:passive-decisions c)) (pr-str (:passive-statuses c))]) " |")))
                    "\n\nTo passive mode: from the moment the engine failed to the response of the first request the passive layer decided. "
-                   "Back to the engine: from the moment the engine was restored to the response of the first request the engine decided again.\n\n"
+                   "Back to the engine: from the moment the engine was restored to the response of the first request the engine decided again. "
+                   "Passive decisions and statuses: the requests sent from the failure until the engine decided again.\n\n"
                    "Decision log: " (get-in r [:decision-log :entries]) " entries, hash chain "
                    (if (get-in r [:decision-log :chain :ok]) "intact" "**BROKEN**") "; "
                    (get-in r [:decision-log :coverage :logged]) " of " (get-in r [:decision-log :coverage :requests])
@@ -137,10 +139,15 @@
         (try ((:stop @eng)) (catch Exception _))
         (system/stop! (dissoc sys :engine))))))
 
+(def ports
+  "Ports of the command line run. Not the defaults of lab.config: the experiment stops the engine, and whatever listens
+   on the engine's port afterwards would answer in its place."
+  {:idp 18721 :engine 18722 :gateway 18723 :service 18724 :external 18725})
+
 (defn -main
   "clojure -M -m lab.outage [run-id]"
   [& [run-id]]
-  (let [r (run! (cond-> {} run-id (assoc :run-id run-id)))]
+  (let [r (run! (cond-> {:ports ports} run-id (assoc :run-id run-id)))]
     (println (str (io/file (config/get-in-config :runs-dir) (:run-id r) "report.md")))
     (doseq [c (:cases r)] (println (select-keys c [:case :switch-ms :back-ms :passive-decisions])))
     (shutdown-agents)))
