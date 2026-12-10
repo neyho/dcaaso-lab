@@ -20,7 +20,7 @@ x-lab: &lab
     LAB_GATEWAY_URL: http://gateway:8103
     LAB_UI_URL: http://ui:8107
     # the simulator plays the browsers and programs: its headers are taken as given (the lab network only)
-    LAB_TRUSTED_PROXIES: 10.89.0.0/24
+    LAB_TRUSTED_PROXIES: 10.89.0.10/32
 
 services:
   external:
@@ -79,6 +79,8 @@ services:
   sim:
     <<: *lab
     profiles: [sim]
+    networks:
+      lab: {ipv4_address: 10.89.0.10}
     depends_on:
       external: {condition: service_healthy}
       gateway: {condition: service_healthy}

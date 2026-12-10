@@ -10,7 +10,10 @@
    [lab.config :as config]
    [org.httpkit.client :as http]))
 
-(defn id-of [e] (str (:component e) ":" (:event e) "@" (:logged e)))
+(defn id-of [e]
+  (if (= "anomaly.finding" (:event e))
+    (str "finding:" (:request_id e) ":" (:scored_event e))
+    (str (:component e) ":" (:event e) "@" (:logged e))))
 
 (defn notification
   "The notification for event `e`, nil when it is not one."
@@ -45,7 +48,8 @@
     (with-open [w (io/writer (io/file dir "notifications.ndjson") :append true)]
       (doseq [n ns] (.write w (str (json/write-value-as-string n) "\n"))))
     (when-let [url (config/env "LAB_NOTIFY_WEBHOOK")]
-      (doseq [n ns]
-        @(http/request {:method :post :url url :timeout 2000 :headers {"Content-Type" "application/json"}
-                        :body (json/write-value-as-string n)}))))
+      (future ; a slow webhook must not hold up the detector
+        (doseq [n ns]
+          @(http/request {:method :post :url url :timeout 2000 :headers {"Content-Type" "application/json"}
+                          :body (json/write-value-as-string n)})))))
   (count ns))

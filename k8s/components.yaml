@@ -124,6 +124,7 @@ metadata:
   labels: {app: engine}
 spec:
   replicas: 1
+  strategy: {type: Recreate} # two pods would write one decision log at once
   selector:
     matchLabels: {app: engine}
   template:
@@ -242,6 +243,7 @@ metadata:
   labels: {app: gateway}
 spec:
   replicas: 1
+  strategy: {type: Recreate} # two pods would write one decision log at once
   selector:
     matchLabels: {app: gateway}
   template:
@@ -301,6 +303,7 @@ metadata:
   labels: {app: detector}
 spec:
   replicas: 1
+  strategy: {type: Recreate} # two pods would write one decision log at once
   selector:
     matchLabels: {app: detector}
   template:

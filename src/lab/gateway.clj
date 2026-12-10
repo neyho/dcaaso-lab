@@ -204,7 +204,7 @@
   (if-let [token (bearer req)]
     (let [t0 (System/nanoTime)
           d (decide gw token context)
-          logged (merge (select-keys d [:entity_id :entity_type :client_id :jti :confidence :risk :reasons :mode])
+          logged (merge (select-keys d [:entity_id :entity_type :client_id :jti :confidence :risk :reasons :mode :permission])
                         {:decision (:decision d) :decision_ms (engine/ms t0)})]
       (record! gw context d)
       (cond

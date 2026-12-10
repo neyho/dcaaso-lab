@@ -59,7 +59,11 @@
   "Entries of a decision log file, with keyword keys."
   [file]
   (with-open [r (io/reader (io/file file))]
-    (mapv #(json/read-value % json/keyword-keys-object-mapper) (remove str/blank? (line-seq r)))))
+    (let [ls (vec (remove str/blank? (line-seq r)))
+          parse #(json/read-value % json/keyword-keys-object-mapper)
+          ;; a write cut short leaves a torn last line: dropped (the next append continues the chain from the entry before it)
+          tail-ok (try (parse (peek ls)) true (catch Exception _ false))]
+      (mapv parse (if (or tail-ok (empty? ls)) ls (pop ls))))))
 
 (declare verify-chain)
 

@@ -38,14 +38,16 @@
         evs (remove #(not-scored (:component %)) (events/read-dir dir))
         ts (:test-start state)
         model (or (:model state)
-                  (when (and ts (some #(>= (features/millis (:ts %)) (features/millis ts)) evs))
+                  (when (and ts (some #(and (features/scorable (:event %)) (>= (features/millis (:ts %)) (features/millis ts))) evs))
                     (let [t0 (System/nanoTime)
                           m (anomaly/train evs (assoc train-opts :until ts))]
                       (events/log! {:event "detector.model_trained" :component "anomaly" :ts ts :rows (:rows m) :threshold (:threshold m)
                                     :train_ms (/ (- (System/nanoTime) t0) 1e6)})
                       m)))]
     (if-not model
-      {:state state :findings []}
+      (let [fresh (remove #(contains? (:delivered state) (:id %)) (notify/derive-all evs))]
+        (notify/deliver! dir fresh)
+        {:state (update state :delivered into (map :id) fresh) :findings []})
       (let [scored (anomaly/score-events model evs {:from ts})
             key-of (juxt :request_id :event)
             new-rows (remove #(contains? (:seen state) (key-of %)) scored)
@@ -65,7 +67,8 @@
 (defn start!
   "Runs `tick` every :poll-ms (default 200) until stopped; {:stop}. Notifications already in `dir` are not sent again."
   [dir {:keys [poll-ms] :or {poll-ms 200} :as opts}]
-  (let [state (atom {:seen #{} :delivered (set (map :id (notify/read-sent dir)))})
+  (let [state (atom {:seen (into #{} (comp (filter #(= "anomaly.finding" (:event %))) (map (juxt :request_id :scored_event))) (events/read-dir dir))
+                     :delivered (set (map :id (notify/read-sent dir)))})
         running (atom true)
         f (future
             (while @running

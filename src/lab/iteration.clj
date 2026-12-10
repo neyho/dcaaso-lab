@@ -50,7 +50,7 @@
   (str "# DCAASO A1 detector variants\n\n"
        "v1 is the detector of the ZNS2 report (9 features, threshold at the 0.99 quantile of the training scores). The threshold variants "
        "change only the quantile. `+ resources_10m` adds how many different resources the entity requested in the last ten minutes, "
-       "`+ new_resource, resources_10m` also adds whether it has requested this resource before (in the last hour). "
+       "`+ new_resource, resources_10m` also adds whether it first requested this resource less than an hour ago. "
        "Same events, same ground truth, same training days, same forest; only the named setting differs.\n\n"
        (str/join "\n\n"
                  (for [[run-id vs] results

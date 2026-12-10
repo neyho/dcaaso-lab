@@ -82,7 +82,9 @@
 (defn sim-time
   "X-Sim-Time of a trusted request, else wall-clock time (ISO-8601)."
   [req]
-  (or (when (trusted? req) (header req "x-sim-time"))
+  (or (when (trusted? req)
+        (let [t (header req "x-sim-time")]
+          (when (and t (try (Instant/parse t) true (catch Exception _ false))) t)))
       (str (Instant/now))))
 
 (defn request-id

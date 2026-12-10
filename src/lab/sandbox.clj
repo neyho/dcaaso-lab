@@ -39,8 +39,9 @@
    summary to sandbox.edn; the summary. A directory that already holds requests of this plan (an earlier play)
    is refused: their events would be counted with the new ones."
   [{:keys [run-id days dir urls] :or {urls (urls)}}]
-  (when (some #(some-> (:request_id %) (str/starts-with? (str run-id "-"))) (events/read-dir dir))
-    (throw (ex-info (str "The run directory " dir " already holds requests of plan " run-id " from an earlier play; start from an empty one "
+  (when (or (.exists (io/file dir "plan.ndjson"))
+            (some #(some-> (:request_id %) (str/starts-with? (str run-id "-"))) (events/read-dir dir)))
+    (throw (ex-info (str "The run directory " dir " already holds a play (of plan " run-id " or another) from an earlier run; start from an empty one "
                          "(docker compose down -v, or kubectl delete -k k8s and apply it again)")
                     {:dir (str dir) :run-id run-id})))
   (let [plan-file (io/file (str "data/plan-" run-id ".ndjson"))
