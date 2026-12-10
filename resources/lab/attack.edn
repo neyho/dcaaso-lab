@@ -1,0 +1,87 @@
+{:attack-version "19.2",
+ :tactics
+ [{:attack-id "TA0001",
+   :name "Initial Access",
+   :shortname "initial-access"}
+  {:attack-id "TA0003", :name "Persistence", :shortname "persistence"}
+  {:attack-id "TA0004",
+   :name "Privilege Escalation",
+   :shortname "privilege-escalation"}
+  {:attack-id "TA0005", :name "Stealth", :shortname "stealth"}
+  {:attack-id "TA0006",
+   :name "Credential Access",
+   :shortname "credential-access"}
+  {:attack-id "TA0007", :name "Discovery", :shortname "discovery"}
+  {:attack-id "TA0008",
+   :name "Lateral Movement",
+   :shortname "lateral-movement"}
+  {:attack-id "TA0009", :name "Collection", :shortname "collection"}
+  {:attack-id "TA0010",
+   :name "Exfiltration",
+   :shortname "exfiltration"}],
+ :techniques
+ [{:attack-id "T1078",
+   :name "Valid Accounts",
+   :url "https://attack.mitre.org/techniques/T1078",
+   :tactics
+   ["stealth" "persistence" "privilege-escalation" "initial-access"]}
+  {:attack-id "T1087",
+   :name "Account Discovery",
+   :url "https://attack.mitre.org/techniques/T1087",
+   :tactics ["discovery"]}
+  {:attack-id "T1098",
+   :name "Account Manipulation",
+   :url "https://attack.mitre.org/techniques/T1098",
+   :tactics ["persistence" "privilege-escalation"]}
+  {:attack-id "T1098.003",
+   :name "Additional Cloud Roles",
+   :url "https://attack.mitre.org/techniques/T1098/003",
+   :tactics ["persistence" "privilege-escalation"],
+   :parent "T1098"}
+  {:attack-id "T1110",
+   :name "Brute Force",
+   :url "https://attack.mitre.org/techniques/T1110",
+   :tactics ["credential-access"]}
+  {:attack-id "T1110.003",
+   :name "Password Spraying",
+   :url "https://attack.mitre.org/techniques/T1110/003",
+   :tactics ["credential-access"],
+   :parent "T1110"}
+  {:attack-id "T1110.004",
+   :name "Credential Stuffing",
+   :url "https://attack.mitre.org/techniques/T1110/004",
+   :tactics ["credential-access"],
+   :parent "T1110"}
+  {:attack-id "T1136",
+   :name "Create Account",
+   :url "https://attack.mitre.org/techniques/T1136",
+   :tactics ["persistence"]}
+  {:attack-id "T1213",
+   :name "Data from Information Repositories",
+   :url "https://attack.mitre.org/techniques/T1213",
+   :tactics ["collection"]}
+  {:attack-id "T1528",
+   :name "Steal Application Access Token",
+   :url "https://attack.mitre.org/techniques/T1528",
+   :tactics ["credential-access"]}
+  {:attack-id "T1539",
+   :name "Steal Web Session Cookie",
+   :url "https://attack.mitre.org/techniques/T1539",
+   :tactics ["credential-access"]}
+  {:attack-id "T1550",
+   :name "Use Alternate Authentication Material",
+   :url "https://attack.mitre.org/techniques/T1550",
+   :tactics ["lateral-movement"]}
+  {:attack-id "T1550.001",
+   :name "Application Access Token",
+   :url "https://attack.mitre.org/techniques/T1550/001",
+   :tactics ["lateral-movement"],
+   :parent "T1550"}
+  {:attack-id "T1567",
+   :name "Exfiltration Over Web Service",
+   :url "https://attack.mitre.org/techniques/T1567",
+   :tactics ["exfiltration"]}
+  {:attack-id "T1621",
+   :name "Multi-Factor Authentication Request Generation",
+   :url "https://attack.mitre.org/techniques/T1621",
+   :tactics ["credential-access"]}]}

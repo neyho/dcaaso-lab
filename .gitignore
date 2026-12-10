@@ -1,0 +1,6 @@
+.cpcache/
+.lsp/
+.clj-kondo/.cache/
+.nrepl-port
+runs/
+_arhiva/

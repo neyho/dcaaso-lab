@@ -1,0 +1,29 @@
+;; Simulated threat-intelligence feed for the DCAASO lab. Every indicator
+;; points at lab address space (100.64.0.0/10, see lab.geo) or a lab user
+;; agent; none of it describes real infrastructure. Technique ids must exist
+;; in attack.edn.
+{:feed "dcaaso-lab-ti"
+ :version 1
+ :generated "2026-10-20T00:00:00Z"
+ :indicators
+ [{:indicator "100.120.0.0/16"
+   :type :cidr
+   :description "Lagos lab range: password-spraying infrastructure"
+   :techniques ["T1110.003" "T1110.004"]
+   :confidence 0.8
+   :source "lab-simulated"
+   :valid-from "2025-01-01T00:00:00Z"}
+  {:indicator "100.121.0.0/16"
+   :type :cidr
+   :description "Hanoi lab range: sign-ins with stolen valid credentials"
+   :techniques ["T1078"]
+   :confidence 0.6
+   :source "lab-simulated"
+   :valid-from "2025-01-01T00:00:00Z"}
+  {:indicator "python-requests"
+   :type :user-agent
+   :description "Scripted HTTP client seen replaying stolen application tokens"
+   :techniques ["T1550.001" "T1528"]
+   :confidence 0.5
+   :source "lab-simulated"
+   :valid-from "2025-01-01T00:00:00Z"}]}

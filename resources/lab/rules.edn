@@ -1,0 +1,22 @@
+;; Decision rules of lab.engine (sub-activity 1.3).
+;;
+;; :access    role -> permissions "METHOD /path-prefix" (prefix matches whole path segments)
+;; :profiles  context profiles, looked up entity -> role -> entity type;
+;;            each {:hours [from to) UTC, wraps midnight when from > to
+;;                  :countries #{} :sites #{} :devices #{}}; absent keys are not checked
+;; :policy    :unusual  decision by the number of unusual attributes (index, last one repeats)
+;;            :missing  decision when a checked attribute is absent from the context
+;;            :risk     risk thresholds that escalate a decision (never relax it)
+{:version 1
+ :access {"user" ["GET /api/me" "GET /api/resource-04/me"]
+          "supervisor" ["GET /api/resource-01" "GET /api/resource-03"]
+          "analyst" ["GET /api/resource-01" "GET /api/resource-02" "GET /api/resource-03"]
+          "auditor" ["GET /api/resource-04" "GET /api/resource-01"]
+          "svc-01" ["GET /api/resource-05"]
+          "agt-01" ["GET /api/resource-01" "GET /api/resource-03"]}
+ :profiles {:by-entity {}
+            :by-role {}
+            :by-type {"HUMAN" {:countries #{"HR"}}}}
+ :policy {:unusual ["ALLOW" "CHALLENGE" "DENY"]
+          :missing "CHALLENGE"
+          :risk {:challenge 0.7 :deny 0.9}}}
