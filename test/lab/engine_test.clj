@@ -160,6 +160,23 @@
         (is (= ["2025-09-22T00:00:00Z" "2025-09-22T00:00:01Z"] [(:created p) (get-in c [:confirmed :at])]))
         (is (= ["2025-09-22T00:00:00Z" "2025-09-22T00:00:01Z"] (mapv :ts (events/events))))))))
 
+(deftest reject
+  (events/clear!)
+  (let [e (engine/start! {:jwks {:keys []}})
+        [p1 p2] [(engine/propose! e history {}) (engine/propose! e history {})]]
+    (is (nil? (engine/reject! e "nope" "lab-operator")))
+    (is (nil? (engine/reject! e (:id p1) "")) "a person must reject too")
+    (let [r (engine/reject! e (:id p1) "lab-operator" {:ts "2025-09-22T00:00:02Z" :reason "too few events"})]
+      (is (= {:by "lab-operator" :at "2025-09-22T00:00:02Z" :reason "too few events"} (:rejected r))))
+    (is (= 1 (:version @(:rules e))) "the rules stay as they were")
+    (is (nil? (engine/reject! e (:id p1) "lab-operator")) "decided once")
+    (is (nil? (engine/confirm! e (:id p1) "lab-operator")) "a rejected proposal cannot be confirmed")
+    (engine/confirm! e (:id p2) "lab-operator")
+    (is (nil? (engine/reject! e (:id p2) "lab-operator")) "a confirmed proposal cannot be rejected")
+    (is (= [["engine.rules_proposed" (:id p1)] ["engine.rules_proposed" (:id p2)]
+            ["engine.rules_rejected" (:id p1)] ["engine.rules_confirmed" (:id p2)]]
+           (mapv (juxt :event :proposal_id) (events/events))))))
+
 ;; HTTP decision service with a locally signed token and a tiny JWKS endpoint
 
 (def iss "http://127.0.0.1:18202")

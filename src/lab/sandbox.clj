@@ -7,9 +7,13 @@
   (:require
    [clojure.java.io :as io]
    [clojure.pprint :as pp]
+   [clojure.set :as set]
    [jsonista.core :as json]
+   [lab.anomaly :as anomaly]
    [lab.config :as config]
+   [lab.detector :as detector]
    [lab.events :as events]
+   [lab.features :as features]
    [lab.meta-security :as ms]
    [lab.run :as run]
    [lab.sim :as sim]))
@@ -39,6 +43,7 @@
         propose-at (str (nth day_dates (min n train_days (dec (count day_dates)))) "T00:00:00Z")
         truth-file (io/file dir "truth.ndjson")
         _ (io/delete-file truth-file true)
+        _ (io/copy plan-file (io/file dir "plan.ndjson"))
         s (sim/start! {:urls urls :plan-file plan-file :truth-file truth-file :prefix run-id})
         t0 (System/nanoTime)]
     (try
@@ -76,15 +81,54 @@
   (with-open [r (io/reader (io/file dir "truth.ndjson"))]
     (mapv #(json/read-value % json/keyword-keys-object-mapper) (remove empty? (line-seq r)))))
 
+(defn live-detection
+  "The findings the detector process logged against those of the batch detection (the model trained on the
+   training days, every event of the test days scored with the whole history) over the same events, and how
+   quickly it reacted: for all findings, and for those on events the detector saw after its model was ready.
+   nil when the plan's test days were not played."
+  [dir evs truth]
+  (when-let [ts (detector/test-start dir)]
+    (when (some #(>= (features/millis (:sim_ts %)) (features/millis ts)) truth)
+      (let [input (remove #(detector/not-scored (:component %)) evs)
+            by-id (into {} (map (juxt :request_id identity)) truth)
+            model (anomaly/train input {:until ts})
+            scored (anomaly/score-events model input {:from ts})
+            batch (anomaly/findings model scored {:log? false})
+            live (filter #(= "anomaly.finding" (:event %)) evs)
+            ready (some #(when (= "detector.model_trained" (:event %)) (:logged %)) evs)
+            after-ready (filter #(and ready (:event_logged %) (pos? (compare (:event_logged %) ready))) live)
+            ids #(set (map :request_id %))]
+        {:live {:findings (count live) :confusion (:confusion (anomaly/evaluate live scored by-id))}
+         :batch {:findings (count batch) :confusion (:confusion (anomaly/evaluate batch scored by-id))}
+         :only-live (count (set/difference (ids live) (ids batch)))
+         :only-batch (count (set/difference (ids batch) (ids live)))
+         :reaction-ms {:all (detector/reaction-stats live) :after-model-ready (detector/reaction-stats after-ready)}}))))
+
+(defn wait-for-detector
+  "Waits (at most `wait-ms`) until the detector process has logged the findings of every test event the
+   simulator sent, i.e. until its findings are those of the batch detection; the milliseconds waited."
+  [dir wait-ms]
+  (let [t0 (System/currentTimeMillis)
+        truth (read-truth dir)]
+    (loop []
+      (let [d (live-detection dir (events/read-dir dir) truth)
+            waited (- (System/currentTimeMillis) t0)]
+        (if (or (nil? d) (zero? (+ (:only-live d) (:only-batch d))) (> waited wait-ms))
+          waited
+          (do (Thread/sleep 250) (recur)))))))
+
 (defn verify
   "Checks the sandbox run in `dir`:
    - every gateway request that was decided has the engine's decision under the same request id and token id;
    - the gateway's decision log is an intact chain with an entry for every gateway request;
    - with `reference` (the events.ndjson of an in-process run of the same plan), every request has the same
-     events, with the same content, as in that run.
-   {:ok ... :gateway :decision-log :reference}."
-  [dir reference]
-  (let [evs (events/read-dir dir)
+     events, with the same content, as in that run;
+   - when the test days were played, the detector process logged findings (see `live-detection`).
+   {:ok ... :gateway :decision-log :reference :detector}."
+  ([dir reference] (verify dir reference 15000))
+  ([dir reference wait-ms]
+  (let [waited (wait-for-detector dir wait-ms)
+        evs (events/read-dir dir)
         rids (map :request_id (read-truth dir))
         gw (filter #(= "gateway.request" (:event %)) evs)
         decided (filter :decision gw)
@@ -102,9 +146,14 @@
         r {:requests (count rids)
            :gateway {:requests (count gw) :decided (count decided) :joined (count joined)}
            :decision-log log
-           :reference ref}]
+           :reference ref
+           :detector (some-> (live-detection dir evs (read-truth dir)) (assoc :waited-ms waited))}
+        d (:detector r)]
     (assoc r :ok (boolean (and (seq gw)
                                (= (count decided) (count joined))
                                (some-> log :chain :ok)
                                (= 1.0 (some-> log :coverage :share))
-                               (or (nil? ref) (= (:requests ref) (:same ref))))))))
+                               (or (nil? ref) (= (:requests ref) (:same ref)))
+                               (or (nil? d)
+                                   (and (zero? (+ (:only-live d) (:only-batch d)))
+                                        (< (get-in d [:reaction-ms :all :max]) 2000)))))))))

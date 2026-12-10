@@ -81,3 +81,27 @@
         history (merge-with + (unit 23.0) (unit 1.0))]
     (is (< (features/circular-distance (features/usual-hour history) 0.0) 1e-9)
         "mean of 23:00 and 01:00 is midnight, not noon")))
+
+(deftest reads-feature-sets
+  (let [read (fn [rid ts resource] (ev rid ts "gateway.request" "forwarded" "ana" home :jti "t" :resource resource))
+        evs (concat (for [d (range 1 7)] (read (str "me-" d) (format "2026-10-0%dT09:00:00Z" d) "/api/me"))
+                    [(read "r1" "2026-10-07T09:00:00Z" "/api/me")
+                     (read "r2" "2026-10-07T09:01:00Z" "/api/resource-01")
+                     (read "r3" "2026-10-07T09:02:00Z" "/api/resource-03")
+                     (read "r4" "2026-10-07T09:03:00Z" "/api/resource-01")
+                     (read "late" "2026-10-07T09:20:00Z" "/api/resource-03")])
+        by-set (fn [fs] (let [names (features/names-of {:feature-set fs})]
+                          (into {} (for [r (features/rows evs {:feature-set fs})] [(:request_id r) (zipmap names (:x r))]))))
+        v1 (by-set :v1) reads (by-set :reads) breadth (by-set :breadth)]
+    (testing "the sets are the ZNS2 features plus what is read; the first nine columns are the ones of v1"
+      (is (= 9 (count (features/names-of {}))))
+      (is (= 11 (count (features/names-of {:feature-set :reads}))))
+      (is (= 10 (count (features/names-of {:feature-set :breadth}))))
+      (is (= features/feature-names (features/names-of {:feature-set :v1})))
+      (is (= (map #(select-keys % features/feature-names) (vals (into (sorted-map) v1)))
+             (map #(select-keys % features/feature-names) (vals (into (sorted-map) reads))))))
+    (testing "new_resource: the first request of a resource the entity has not requested before (for an hour)"
+      (is (= [0.0 0.0 1.0 1.0 1.0 1.0] (map #(get-in reads [% "new_resource"]) ["me-6" "r1" "r2" "r3" "r4" "late"]))
+          "like the other novelty features, a resource stays new for an hour after its first use: r4 repeats r2, late repeats r3"))
+    (testing "resources_10m: different resources in the last ten minutes, this request included"
+      (is (= [1.0 1.0 2.0 3.0 3.0 1.0] (map #(get-in breadth [% "resources_10m"]) ["me-6" "r1" "r2" "r3" "r4" "late"]))))))

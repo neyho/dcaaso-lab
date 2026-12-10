@@ -35,12 +35,13 @@
   ([events opts]
    (let [{:keys [until] q :quantile :as opts} (merge defaults opts)
          fopts (merge features/defaults (select-keys opts (keys features/defaults)))
+         names (features/names-of fopts)
          xs (mapv :x (before (features/rows events fopts) until))
          model (forest/fit xs opts)
          scores (mapv #(forest/score model %) xs)]
      {:forest model
-      :names features/feature-names
-      :medians (mapv (fn [i] (quantile (map #(nth % i) xs) 0.5)) (range (count features/feature-names)))
+      :names names
+      :medians (mapv (fn [i] (quantile (map #(nth % i) xs) 0.5)) (range (count names)))
       :threshold (quantile scores q)
       :quantile q
       :features fopts

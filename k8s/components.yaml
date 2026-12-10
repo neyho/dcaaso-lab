@@ -292,3 +292,100 @@ spec:
   ports:
     - port: 8103
       targetPort: 8103
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: detector
+  namespace: dcaaso-lab
+  labels: {app: detector}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: detector}
+  template:
+    metadata:
+      labels: {app: detector}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: detector
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [detector]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ui
+  namespace: dcaaso-lab
+  labels: {app: ui}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ui}
+  template:
+    metadata:
+      labels: {app: ui}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: ui
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [ui]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8107
+          readinessProbe:
+            httpGet: {path: /api/state, port: 8107}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /api/state, port: 8107}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ui
+  namespace: dcaaso-lab
+spec:
+  selector: {app: ui}
+  ports:
+    - port: 8107
+      targetPort: 8107

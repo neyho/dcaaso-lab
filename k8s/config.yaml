@@ -12,6 +12,7 @@ data:
   LAB_ENGINE_URL: http://engine:8102
   LAB_SERVICE_URL: http://service:8104
   LAB_GATEWAY_URL: http://gateway:8103
+  LAB_UI_URL: http://ui:8107
   LAB_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12
 ---
 # One volume for the events of all components (a one-node lab cluster: ReadWriteOnce is shared by the pods of the node).

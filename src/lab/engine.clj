@@ -203,7 +203,7 @@
   ([{:keys [rules proposals]} id approver {:keys [ts]}]
    (when-not (str/blank? approver)
      (when-let [p (get @proposals id)]
-       (when-not (:confirmed p)
+       (when-not (or (:confirmed p) (:rejected p))
          (let [r (swap! rules #(-> %
                                    (update-in [:profiles :by-entity] merge (:profiles p))
                                    (update :version (fnil inc 0))))
@@ -212,6 +212,21 @@
            (swap! proposals assoc id p)
            (events/log! {:event "engine.rules_confirmed" :component "engine" :proposal_id id :approver approver
                          :version (:version r) :entities (count (:profiles p)) :changes (count (:changes p)) :ts at})
+           p))))))
+
+(defn reject!
+  "Rejects a pending proposal on behalf of `approver` (with an optional `reason`), logs engine.rules_rejected;
+   the rules stay as they are. nil when unknown, confirmed or already rejected."
+  ([engine id approver] (reject! engine id approver {}))
+  ([{:keys [proposals]} id approver {:keys [ts reason]}]
+   (when-not (str/blank? approver)
+     (when-let [p (get @proposals id)]
+       (when-not (or (:confirmed p) (:rejected p))
+         (let [at (or ts (events/now))
+               p (assoc p :rejected (cond-> {:by approver :at at} reason (assoc :reason reason)))]
+           (swap! proposals assoc id p)
+           (events/log! {:event "engine.rules_rejected" :component "engine" :proposal_id id :approver approver
+                         :changes (count (:changes p)) :ts at})
            p))))))
 
 ;; Decision service
@@ -284,6 +299,14 @@
                          (select-keys (keys learn-defaults))
                          (assoc :ts (:ts (ctx/context req))))]
             (respond 201 (propose! engine ((or (:events-fn (:opts engine)) events/events)) opts)))
+
+          (and (= request-method :post) (re-matches #"/rules/proposals/([^/]+)/reject" uri))
+          (let [id (second (re-matches #"/rules/proposals/([^/]+)/reject" uri))
+                {:keys [approver reason]} (body-json req)]
+            (cond
+              (str/blank? approver) (respond 400 {:error "approver_required"})
+              (reject! engine id approver {:ts (:ts (ctx/context req)) :reason reason}) (respond 200 (get @proposals id))
+              :else (respond 404 {:error "unknown_or_decided_proposal"})))
 
           (and (= request-method :post) confirm)
           (let [approver (:approver (body-json req))]
