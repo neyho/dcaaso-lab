@@ -1,0 +1,294 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: external
+  namespace: dcaaso-lab
+  labels: {app: external}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: external}
+  template:
+    metadata:
+      labels: {app: external}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: external
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [external]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8105
+          readinessProbe:
+            httpGet: {path: /jwks.json, port: 8105}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /jwks.json, port: 8105}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: external
+  namespace: dcaaso-lab
+spec:
+  selector: {app: external}
+  ports:
+    - port: 8105
+      targetPort: 8105
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: idp
+  namespace: dcaaso-lab
+  labels: {app: idp}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: idp}
+  template:
+    metadata:
+      labels: {app: idp}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: idp
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [idp]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8101
+          readinessProbe:
+            httpGet: {path: /jwks.json, port: 8101}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /jwks.json, port: 8101}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: idp
+  namespace: dcaaso-lab
+spec:
+  selector: {app: idp}
+  ports:
+    - port: 8101
+      targetPort: 8101
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engine
+  namespace: dcaaso-lab
+  labels: {app: engine}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: engine}
+  template:
+    metadata:
+      labels: {app: engine}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: engine
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [engine]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8102
+          readinessProbe:
+            httpGet: {path: /health, port: 8102}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health, port: 8102}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: engine
+  namespace: dcaaso-lab
+spec:
+  selector: {app: engine}
+  ports:
+    - port: 8102
+      targetPort: 8102
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service
+  namespace: dcaaso-lab
+  labels: {app: service}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: service}
+  template:
+    metadata:
+      labels: {app: service}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: service
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [service]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8104
+          readinessProbe:
+            httpGet: {path: /api/me, port: 8104}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /api/me, port: 8104}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: service
+  namespace: dcaaso-lab
+spec:
+  selector: {app: service}
+  ports:
+    - port: 8104
+      targetPort: 8104
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: dcaaso-lab
+  labels: {app: gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: gateway
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [gateway]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          ports:
+            - containerPort: 8103
+          readinessProbe:
+            httpGet: {path: /gateway/status, port: 8103}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /gateway/status, port: 8103}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: dcaaso-lab
+spec:
+  selector: {app: gateway}
+  ports:
+    - port: 8103
+      targetPort: 8103

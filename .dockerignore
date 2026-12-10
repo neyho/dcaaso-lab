@@ -1,0 +1,12 @@
+.git
+.cpcache
+.lsp
+.clj-kondo
+.nrepl-port
+_arhiva
+runs
+test
+k8s
+.github
+docker-compose.yml
+Dockerfile

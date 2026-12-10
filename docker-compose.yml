@@ -1,0 +1,79 @@
+# The lab as containers on one network: the partner's IdP, the lab IdP, the engine, the test service, the gateway,
+# the detector and the UI. Every component writes its events to the shared volume (/runs/$LAB_RUN_ID).
+#   docker compose up -d --build --wait
+#   docker compose --profile sim run --rm sim        play day(s) of a plan through the gateway, then check the events
+#   docker compose down -v
+name: dcaaso-lab
+
+x-lab: &lab
+  image: dcaaso-lab:dev
+  build: .
+  restart: "no"
+  networks: [lab]
+  volumes: [runs:/runs]
+  environment: &env
+    LAB_RUN_ID: ${LAB_RUN_ID:-r1}
+    LAB_IDP_URL: http://idp:8101
+    LAB_EXTERNAL_URL: http://external:8105
+    LAB_ENGINE_URL: http://engine:8102
+    LAB_SERVICE_URL: http://service:8104
+    LAB_GATEWAY_URL: http://gateway:8103
+    LAB_DETECTOR_URL: http://detector:8106
+    LAB_UI_URL: http://ui:8107
+    # the simulator plays the browsers and programs: its headers are taken as given (the lab network only)
+    LAB_TRUSTED_PROXIES: 10.89.0.0/24
+
+services:
+  external:
+    <<: *lab
+    command: [external]
+    healthcheck: &health
+      test: ["CMD-SHELL", "curl -fs http://localhost:8105/jwks.json >/dev/null"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  idp:
+    <<: *lab
+    command: [idp]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -fs http://localhost:8101/jwks.json >/dev/null"]
+  engine:
+    <<: *lab
+    command: [engine]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -fs http://localhost:8102/health >/dev/null"]
+  service:
+    <<: *lab
+    command: [service]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -fs http://localhost:8104/api/me >/dev/null"]
+  gateway:
+    <<: *lab
+    command: [gateway]
+    depends_on:
+      idp: {condition: service_healthy}
+      engine: {condition: service_healthy}
+      service: {condition: service_healthy}
+    ports: ["127.0.0.1:${LAB_GATEWAY_HOST_PORT:-8103}:8103"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -fs http://localhost:8103/gateway/status >/dev/null"]
+
+  sim:
+    <<: *lab
+    profiles: [sim]
+    depends_on:
+      external: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+    command: ["smoke", "${LAB_PLAN:-r1}", "${LAB_DAYS:-2}"]
+
+volumes:
+  runs: {}
+
+networks:
+  lab:
+    ipam:
+      config: [{subnet: 10.89.0.0/24}]

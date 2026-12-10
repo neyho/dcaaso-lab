@@ -1,0 +1,27 @@
+# Environment of every component (lab.config). The simulator and the components share the pod network,
+# whose headers are taken as given (a private address range: the lab network only).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab-config
+  namespace: dcaaso-lab
+data:
+  LAB_RUN_ID: r1
+  LAB_IDP_URL: http://idp:8101
+  LAB_EXTERNAL_URL: http://external:8105
+  LAB_ENGINE_URL: http://engine:8102
+  LAB_SERVICE_URL: http://service:8104
+  LAB_GATEWAY_URL: http://gateway:8103
+  LAB_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12
+---
+# One volume for the events of all components (a one-node lab cluster: ReadWriteOnce is shared by the pods of the node).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: runs
+  namespace: dcaaso-lab
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

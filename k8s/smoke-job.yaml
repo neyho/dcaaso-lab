@@ -1,0 +1,35 @@
+# Plays the first days of plan r1 through the gateway and checks the events: kubectl apply -f k8s/smoke-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke
+  namespace: dcaaso-lab
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: smoke
+          image: dcaaso-lab:dev
+          imagePullPolicy: IfNotPresent
+          args: [smoke, r1, "2"]
+          envFrom:
+            - configMapRef: {name: lab-config}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+      volumes:
+        - name: runs
+          persistentVolumeClaim: {claimName: runs}

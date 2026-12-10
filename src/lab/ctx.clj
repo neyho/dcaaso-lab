@@ -1,15 +1,42 @@
 (ns lab.ctx
-  "Context of an HTTP request as the lab components record it. Requests from
-   loopback come through the simulator, which acts as a trusted proxy: their
-   X-Forwarded-For, X-Request-Id and X-Sim-Time headers are taken as given."
+  "Context of an HTTP request as the lab components record it. Requests from a
+   trusted proxy (lab.config/trusted-proxies, by default loopback) come through
+   the simulator, which acts as the proxy: their X-Forwarded-For, X-Request-Id
+   and X-Sim-Time headers are taken as given."
   (:require
    [clojure.string :as str]
+   [lab.config :as config]
    [lab.geo :as geo])
   (:import
+   (java.net InetAddress)
    (java.time Instant)
    (java.util UUID)))
 
-(defn loopback? [addr] (contains? #{"127.0.0.1" "0:0:0:0:0:0:0:1" "::1"} addr))
+(defn- literal-address
+  "Bytes of an IPv4 or IPv6 literal, nil for anything else (a host name is never resolved here)."
+  [s]
+  (when (and (string? s) (re-matches #"[0-9a-fA-F:.]+" s))
+    (try (.getAddress (InetAddress/getByName s)) (catch Exception _ nil))))
+
+(defn cidr
+  "Fn address -> boolean: whether the address lies in `spec`, an address or a CIDR range (10.0.0.0/8, ::1)."
+  [spec]
+  (let [[addr bits] (str/split spec #"/")
+        net (or (literal-address addr) (throw (ex-info "Not an address or CIDR range" {:spec spec})))
+        n (if bits (parse-long bits) (* 8 (alength ^bytes net)))]
+    (fn [peer]
+      (let [^bytes a (literal-address peer)]
+        (boolean
+         (and a (= (alength a) (alength ^bytes net))
+              (let [full (quot n 8) rest-bits (mod n 8)]
+                (and (every? #(= (aget a %) (aget ^bytes net %)) (range full))
+                     (or (zero? rest-bits)
+                         (let [mask (bit-and 0xff (bit-shift-left 0xff (- 8 rest-bits)))]
+                           (= (bit-and (aget a full) mask) (bit-and (aget ^bytes net full) mask))))))))))))
+
+(defonce ^{:doc "Whether a socket peer address is one of the trusted proxies."} trusted-peer?
+  (let [ms (mapv cidr (config/trusted-proxies))]
+    (fn [addr] (boolean (some #(% addr) ms)))))
 
 (defn header [req h] (get-in req [:headers h]))
 
@@ -22,7 +49,7 @@
     (assoc req :remote-addr addr)
     req))
 
-(defn trusted? [req] (loopback? (:remote-addr req)))
+(defn trusted? [req] (trusted-peer? (:remote-addr req)))
 
 (defn client-ip
   [req]

@@ -229,11 +229,19 @@
     (do (record! gw context {:decision "DENY" :decided_by "gateway" :reasons [{:rule "missing-token"}]})
         [(unauthorized nil) {:outcome "unauthorized" :reason "missing_token"}])))
 
+(defn status
+  "What the gateway reports about itself: its mode, since when, and the version of the rules copy."
+  [gw]
+  (let [{:keys [mode since copy]} @(:state gw)]
+    {:status "ok" :mode (name mode) :since since :rules_version (:version copy) :decisions (:seq @(:state (:decision-log gw)))}))
+
 (defn handler
   [gw]
-  (fn [{:keys [uri] :as req}]
+  (fn [{:keys [uri request-method] :as req}]
     (if-not (or (unsafe-path? uri) (str/starts-with? uri "/api/"))
-      (respond 404 {} {:error "not_found"})
+      (if (and (= :get request-method) (= "/gateway/status" uri))
+        (respond 200 {} (status gw))
+        (respond 404 {} {:error "not_found"}))
       (let [t0 (System/nanoTime)
             context (assoc (ctx/context req)
                            :resource uri
@@ -277,5 +285,5 @@
                   :verify (verifier opts))
         _ (refresh-copy! gw)
         stop-probe (start-probe! gw)
-        stop (http/run-server (handler gw) {:ip (or ip "127.0.0.1") :port (:port gw)})]
+        stop (http/run-server (handler gw) {:ip (or ip (config/bind)) :port (:port gw)})]
     (assoc gw :stop #(do (stop-probe) (stop :timeout 100)))))

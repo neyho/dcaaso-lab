@@ -126,7 +126,7 @@
         by-id (into {} (map (juxt :request_id identity)) findings)
         result (anomaly/evaluate findings scored truth)]
     (is (= (count findings) (count logged)))
-    (is (= findings (anomaly/findings model scored {:log? false})))
+    (is (= (map #(dissoc % :logged) findings) (anomaly/findings model scored {:log? false})) "the same findings; only the logged ones carry :logged")
     (is (= (count logged) (count (filter #(= "anomaly.finding" (:event %)) (events/events)))) ":log? false logs nothing")
     (is (every? #(>= (:risk %) (:threshold model)) findings))
     (is (every? (comp :id :technique) findings))

@@ -41,5 +41,5 @@
   "Service instance {:port :stop} on :port (default from lab.config)."
   [{:keys [port ip]}]
   (let [port (or port (config/get-in-config :service :port))
-        stop (http/run-server (handler (data)) {:ip (or ip "127.0.0.1") :port port})]
+        stop (http/run-server (handler (data)) {:ip (or ip (config/bind)) :port port})]
     {:port port :stop #(stop :timeout 100)}))

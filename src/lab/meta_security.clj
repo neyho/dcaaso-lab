@@ -55,12 +55,27 @@
 
 (defn- hash-of [entry] (sha256 (json/write-value-as-string (canon (dissoc entry :hash)))))
 
-(defn open-log
-  "A new decision log, in memory and, when `file` is given, in that file (replaced, then appended to and
-   flushed by every `append!`). Keep it separate from the operational event log."
+(defn read-log
+  "Entries of a decision log file, with keyword keys."
   [file]
-  (let [w (when file (io/make-parents (io/file file)) (io/writer (io/file file)))]
-    {:file (some-> file str) :writer w :state (atom {:seq 0 :hash genesis :entries []})}))
+  (with-open [r (io/reader (io/file file))]
+    (mapv #(json/read-value % json/keyword-keys-object-mapper) (remove str/blank? (line-seq r)))))
+
+(declare verify-chain)
+
+(defn open-log
+  "A decision log, in memory and, when `file` is given, in that file. An existing file is verified and
+   continued, so the chain survives a restart; a broken one is refused. Every `append!` writes and
+   flushes. Keep it separate from the operational event log."
+  [file]
+  (let [f (some-> file io/file)
+        old (if (and f (.exists f)) (read-log f) [])
+        check (verify-chain old)]
+    (when-not (:ok check) (throw (ex-info "Decision log chain is broken" (assoc check :file (str f)))))
+    (when f (io/make-parents f))
+    {:file (some-> f str)
+     :writer (when f (io/writer f :append true))
+     :state (atom {:seq (count old) :hash (if (seq old) (:hash (peek old)) genesis) :entries old})}))
 
 (defn append!
   "Appends `entry` (JSON values only) and returns it with :seq, :prev and :hash. The entry is
@@ -77,12 +92,6 @@
 (defn entries [log] (:entries @(:state log)))
 
 (defn close-log [{:keys [^Writer writer]}] (some-> writer .close))
-
-(defn read-log
-  "Entries of a decision log file, with keyword keys."
-  [file]
-  (with-open [r (io/reader (io/file file))]
-    (mapv #(json/read-value % json/keyword-keys-object-mapper) (remove str/blank? (line-seq r)))))
 
 (defn verify-chain
   "{:ok true :n <entries>} when every entry follows its predecessor and carries the hash of its own
@@ -102,14 +111,15 @@
         l (count (filter logged request-ids))]
     {:requests n :logged l :share (if (pos? n) (double (/ l n)) 1.0)}))
 
-(defn summary
+(defn summary-of
   "Entries, chain check, coverage of `request-ids`, decisions by mode and by decider, number of mode changes."
-  [log request-ids]
-  (let [es (entries log)
-        ds (filter #(= "decision" (:kind %)) es)]
+  [es request-ids]
+  (let [ds (filter #(= "decision" (:kind %)) es)]
     {:entries (count es)
      :chain (verify-chain es)
      :coverage (coverage es request-ids)
      :by-mode (into (sorted-map) (frequencies (map :mode ds)))
      :by-decider (into (sorted-map) (frequencies (map :decided_by ds)))
      :mode-changes (- (count es) (count ds))}))
+
+(defn summary [log request-ids] (summary-of (entries log) request-ids))

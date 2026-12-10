@@ -283,7 +283,7 @@
                          (set/rename-keys {:min_events :min-events :min_count :min-count})
                          (select-keys (keys learn-defaults))
                          (assoc :ts (:ts (ctx/context req))))]
-            (respond 201 (propose! engine (events/events) opts)))
+            (respond 201 (propose! engine ((or (:events-fn (:opts engine)) events/events)) opts)))
 
           (and (= request-method :post) confirm)
           (let [approver (:approver (body-json req))]
@@ -300,7 +300,8 @@
   "Engine instance {:rules :proposals :opts :stop}; serves HTTP on :port when given.
    Options: :rules (default resources/lab/rules.edn), :jwks-url or :jwks (map or fn),
    :issuer, :audience, :risk-fn (fn [claims ctx] -> risk 0..1 or nil), :degraded (an atom;
-   while it holds true, decisions and /health say the engine is degraded)."
+   while it holds true, decisions and /health say the engine is degraded), :events-fn (the events
+   a profile proposal is learned from, default this process's own)."
   [{:keys [port ip rules] :as opts}]
   (let [engine {:rules (atom (or rules (load-rules)))
                 :proposals (atom {})
@@ -308,5 +309,5 @@
                               :issuer (config/get-in-config :idp :issuer)
                               :jwks-url (str (config/url :idp) "/jwks.json")}
                              (dissoc opts :rules))}
-        stop (when port (http/run-server (handler engine) {:ip (or ip "127.0.0.1") :port port}))]
+        stop (when port (http/run-server (handler engine) {:ip (or ip (config/bind)) :port port}))]
     (assoc engine :port port :stop (fn [] (when stop (stop :timeout 100))))))

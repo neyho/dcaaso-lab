@@ -1,0 +1,116 @@
+name: lab
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - name: Clojure CLI
+        run: |
+          curl -fsSL -o /tmp/linux-install.sh https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh
+          chmod +x /tmp/linux-install.sh
+          sudo /tmp/linux-install.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ hashFiles('deps.edn') }}
+      - run: clojure -M:test
+
+  # The numbers of the report (run r1, r2, r3 in one JVM) and the same plan through containers.
+  evaluation:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "21"}
+      - name: Clojure CLI
+        run: |
+          curl -fsSL -o /tmp/linux-install.sh https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh
+          chmod +x /tmp/linux-install.sh
+          sudo /tmp/linux-install.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ hashFiles('deps.edn') }}
+      - name: Runs r1, r2, r3
+        run: for r in r1 r2 r3; do clojure -M -m lab.run $r; done
+      - name: The numbers are the numbers of the report
+        run: clojure -M -m lab.gate check r1 r2 r3
+      - name: Containers (docker compose), all 14 days of r1, every event compared with the run above
+        run: |
+          docker compose up -d --build --wait
+          docker compose --profile sim run --rm \
+            -v "$PWD/runs/r1/events.ndjson:/ref/events.ndjson:ro" -e LAB_DAYS=14 -e LAB_REFERENCE=/ref/events.ndjson sim
+      - name: Logs of the containers
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+      - name: Stop
+        if: always()
+        run: docker compose down -v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runs
+          path: |
+            runs/*/report.md
+            runs/*/results.edn
+            runs/*/decisions.ndjson
+
+  kubernetes:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t dcaaso-lab:dev .
+      - uses: helm/kind-action@v1
+        with: {cluster_name: lab}
+      - name: Image into the cluster, components up, smoke job
+        run: |
+          kind load docker-image dcaaso-lab:dev --name lab
+          kubectl apply -k k8s
+          kubectl -n dcaaso-lab wait --for=condition=available deployment --all --timeout=300s
+          kubectl apply -f k8s/smoke-job.yaml
+          kubectl -n dcaaso-lab wait --for=condition=complete job/smoke --timeout=300s
+      - name: Log of the smoke job
+        if: always()
+        run: |
+          kubectl -n dcaaso-lab logs job/smoke || true
+          kubectl -n dcaaso-lab get pods
+
+  image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [evaluation, kubernetes]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}

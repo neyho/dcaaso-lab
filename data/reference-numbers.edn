@@ -1,0 +1,114 @@
+{"r1"
+ {:requests 1917,
+  :truth
+  {:normal 1538,
+   :attack 379,
+   :by-label
+   {"normal/late" 41,
+    "token-replay" 24,
+    "normal/typo" 13,
+    "normal/office" 1149,
+    "normal/travel" 33,
+    "normal/federated" 74,
+    "valid-account-abuse" 67,
+    "normal/mobile" 25,
+    "normal/job" 203,
+    "password-spray" 288}},
+  :detector {:tp 229, :fp 2, :tn 363, :fn 2},
+  :baseline {:tp 231, :fp 43, :tn 322, :fn 0},
+  :engine
+  {:deny {:tp 79, :fp 4, :tn 204, :fn 0},
+   :deny-or-challenge {:tp 79, :fp 47, :tn 161, :fn 0}},
+  :incidents
+  {"password-spray"
+   {:n 4, :forest 4, :baseline 4, :deny 0, :deny-or-challenge 0},
+   "token-replay"
+   {:n 4, :forest 4, :baseline 4, :deny 4, :deny-or-challenge 4},
+   "valid-account-abuse"
+   {:n 4, :forest 4, :baseline 4, :deny 4, :deny-or-challenge 4}},
+  :decisions
+  {:n 287,
+   :all {"ALLOW" 161, "CHALLENGE" 43, "DENY" 83},
+   :normal {"ALLOW" 161, "CHALLENGE" 43, "DENY" 4},
+   :attack {"DENY" 79}},
+  :gateway
+  {:n 287,
+   :all {"challenged" 43, "denied" 83, "forwarded" 161},
+   :normal {"challenged" 43, "denied" 4, "forwarded" 161},
+   :attack {"denied" 79}}},
+ "r2"
+ {:requests 1890,
+  :truth
+  {:normal 1497,
+   :attack 393,
+   :by-label
+   {"normal/late" 32,
+    "token-replay" 49,
+    "normal/typo" 13,
+    "normal/office" 1119,
+    "normal/travel" 41,
+    "normal/federated" 66,
+    "valid-account-abuse" 56,
+    "normal/mobile" 22,
+    "normal/job" 204,
+    "password-spray" 288}},
+  :detector {:tp 168, :fp 3, :tn 329, :fn 77},
+  :baseline {:tp 219, :fp 37, :tn 295, :fn 26},
+  :engine
+  {:deny {:tp 0, :fp 4, :tn 178, :fn 93},
+   :deny-or-challenge {:tp 13, :fp 30, :tn 152, :fn 80}},
+  :incidents
+  {"password-spray"
+   {:n 4, :forest 4, :baseline 4, :deny 0, :deny-or-challenge 0},
+   "token-replay"
+   {:n 8, :forest 5, :baseline 4, :deny 0, :deny-or-challenge 2},
+   "valid-account-abuse"
+   {:n 4, :forest 0, :baseline 4, :deny 0, :deny-or-challenge 0}},
+  :decisions
+  {:n 275,
+   :all {"ALLOW" 232, "CHALLENGE" 39, "DENY" 4},
+   :normal {"ALLOW" 152, "CHALLENGE" 26, "DENY" 4},
+   :attack {"ALLOW" 80, "CHALLENGE" 13}},
+  :gateway
+  {:n 275,
+   :all {"challenged" 39, "denied" 4, "forwarded" 232},
+   :normal {"challenged" 26, "denied" 4, "forwarded" 152},
+   :attack {"challenged" 13, "forwarded" 80}}},
+ "r3"
+ {:requests 2017,
+  :truth
+  {:normal 1461,
+   :attack 556,
+   :by-label
+   {"normal/late" 27,
+    "token-replay" 34,
+    "normal/typo" 9,
+    "normal/office" 1101,
+    "normal/travel" 44,
+    "normal/federated" 51,
+    "valid-account-abuse" 90,
+    "normal/mobile" 32,
+    "normal/job" 197,
+    "password-spray" 432}},
+  :detector {:tp 17, :fp 0, :tn 335, :fn 209},
+  :baseline {:tp 226, :fp 31, :tn 304, :fn 0},
+  :engine
+  {:deny {:tp 51, :fp 4, :tn 189, :fn 23},
+   :deny-or-challenge {:tp 51, :fp 27, :tn 166, :fn 23}},
+  :incidents
+  {"password-spray"
+   {:n 4, :forest 2, :baseline 4, :deny 0, :deny-or-challenge 0},
+   "token-replay"
+   {:n 4, :forest 4, :baseline 4, :deny 0, :deny-or-challenge 0},
+   "valid-account-abuse"
+   {:n 4, :forest 0, :baseline 4, :deny 4, :deny-or-challenge 4}},
+  :decisions
+  {:n 267,
+   :all {"ALLOW" 189, "CHALLENGE" 23, "DENY" 55},
+   :normal {"ALLOW" 166, "CHALLENGE" 23, "DENY" 4},
+   :attack {"ALLOW" 23, "DENY" 51}},
+  :gateway
+  {:n 267,
+   :all {"challenged" 23, "denied" 55, "forwarded" 189},
+   :normal {"challenged" 23, "denied" 4, "forwarded" 166},
+   :attack {"denied" 51, "forwarded" 23}}}}

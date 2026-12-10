@@ -579,6 +579,6 @@
              :codes (atom {})
              :federation (atom {})
              :discovery (atom {})}
-        srv (server/run-server (handler idp) (cond-> {:ip (or ip "127.0.0.1") :port port :legacy-return-value? false}
+        srv (server/run-server (handler idp) (cond-> {:ip (or ip (config/bind)) :port port :legacy-return-value? false}
                                                threads (assoc :thread threads)))]
     (assoc idp :server srv :stop #(some-> (server/server-stop! srv {:timeout 100}) deref))))
