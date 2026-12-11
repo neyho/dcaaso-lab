@@ -8,7 +8,9 @@
    not answer in :timeout-ms, answers with something that is not a decision, or
    says it is degraded, the gateway switches to passive mode (lab.meta-security):
    the token is verified here and the request is allowed only if the last copy of
-   the engine's rules grants the roles that method and path; there is no CHALLENGE.
+   the engine's rules grants the roles that method and path and no attribute read is
+   labelled above the passive threshold; there is no CHALLENGE. The attributes the
+   decision allows go to the service in X-Fields, which answers with only those.
    A probe asks the engine's /health every :probe-ms and switches back after the
    first good answer. Every decision, and every switch, is written to the decision
    log before the request is forwarded or refused."
@@ -17,6 +19,7 @@
    [jsonista.core :as json]
    [lab.config :as config]
    [lab.ctx :as ctx]
+   [lab.dal :as dal]
    [lab.engine :as engine]
    [lab.events :as events]
    [lab.jwt :as jwt]
@@ -55,12 +58,13 @@
 
 (defn forward
   "Upstream response to `req`, sent on behalf of `entity-id`."
-  [upstream req {:keys [request_id ts]} entity-id]
+  [upstream req {:keys [request_id ts]} entity-id fields]
   (let [{:keys [status headers body error]}
         @(client/request {:method (:request-method req)
                           :url (cond-> (str upstream (:uri req)) (:query-string req) (str "?" (:query-string req)))
                           :headers (merge (select-keys (:headers req) ["content-type" "accept" "user-agent"])
-                                          {"x-entity-id" (str entity-id) "x-request-id" request_id "x-sim-time" ts})
+                                          {"x-entity-id" (str entity-id) "x-request-id" request_id "x-sim-time" ts}
+                                          (when fields {"x-fields" (str/join "," fields)}))
                           :body (some-> ^InputStream (:body req) .readAllBytes)
                           :as :byte-array
                           :timeout 10000})]
@@ -88,7 +92,7 @@
 (defn- step-up [reasons]
   (let [description (str "Step-up authentication required: " (str/join ", " (distinct (map :rule reasons))))]
     (respond 401 {"WWW-Authenticate" (str "Bearer error=\"insufficient_user_authentication\", error_description=\""
-                                          description "\", acr_values=\"mfa\"")}
+                                          description "\", acr_values=\"2\"")}
              {:error "insufficient_user_authentication" :error_description description :reasons reasons})))
 
 ;; --- Meta-Security: mode, rules copy, decision log
@@ -168,7 +172,7 @@
   (if-let [copy (:copy @state)]
     (let [[claims err] (try [(verify token)] (catch Exception e [nil (or (ex-message e) (str e))]))]
       (if claims
-        (ms/passive-decision copy claims (:method context) (:resource context))
+        (ms/passive-decision copy claims (:method context) (:resource context) (:fields context))
         {:decision "DENY" :error "invalid_token" :confidence 1.0 :mode "passive"
          :reasons [{:rule "invalid-token" :attribute "token" :expected "valid signature, iss, aud, exp" :actual err}]}))
     {:decision "DENY" :error "engine_unavailable" :confidence 1.0 :mode "passive"
@@ -194,7 +198,7 @@
                :mode (or (:mode d) (name (mode gw)))
                :decided_by (or (:decided_by d) (if (= "passive" (:mode d)) "passive" "engine"))
                :decision (:decision d) :entity_id (:entity_id d) :entity_type (:entity_type d)
-               :reasons (mapv :rule (:reasons d)) :rules_version (:rules_version d)}))
+               :reasons (mapv :rule (:reasons d)) :rules_version (:rules_version d) :labels (:labels d)}))
 
 ;; --- requests
 
@@ -204,7 +208,7 @@
   (if-let [token (bearer req)]
     (let [t0 (System/nanoTime)
           d (decide gw token context)
-          logged (merge (select-keys d [:entity_id :entity_type :client_id :jti :confidence :risk :reasons :mode :permission])
+          logged (merge (select-keys d [:entity_id :entity_type :client_id :jti :confidence :risk :reasons :mode :permission :fields :labels])
                         {:decision (:decision d) :decision_ms (engine/ms t0)})]
       (record! gw context d)
       (cond
@@ -216,7 +220,7 @@
 
         (= "ALLOW" (:decision d))
         (let [t1 (System/nanoTime)
-              resp (forward upstream req context (:entity_id d))]
+              resp (forward upstream req context (:entity_id d) (:fields d))]
           [resp (assoc logged :outcome "forwarded" :upstream_ms (engine/ms t1))])
 
         (= "CHALLENGE" (:decision d))
@@ -243,9 +247,10 @@
         (respond 200 {} (status gw))
         (respond 404 {} {:error "not_found"}))
       (let [t0 (System/nanoTime)
-            context (assoc (ctx/context req)
-                           :resource uri
-                           :method (str/upper-case (name (:request-method req))))
+            context (cond-> (assoc (ctx/context req)
+                                   :resource uri
+                                   :method (str/upper-case (name (:request-method req))))
+                      (dal/fields-param (:query-string req)) (assoc :fields (dal/fields-param (:query-string req))))
             [resp logged] (if (unsafe-path? uri)
                             (do (record! gw context {:decision "DENY" :decided_by "gateway" :reasons [{:rule "invalid-path"}]})
                                 [(respond 400 {} {:error "invalid_path"}) {:outcome "denied" :reason "invalid_path"}])

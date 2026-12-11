@@ -434,23 +434,23 @@
     (testing "RFC 6238 test vectors (SHA-1, key 12345678901234567890, last six digits)"
       (is (= ["287082" "081804" "050471" "005924" "279037" "353130"]
              (map #(idp/totp (.getBytes "12345678901234567890") %) [59 1111111109 1111111111 1234567890 2000000000 20000000000]))))
-    (testing "without acr_values the password is enough and the tokens say nothing about a second factor"
+    (testing "without acr_values the password is enough and the tokens say acr 1, amr pwd"
       (let [r (sign-in nil nil)]
         (is (= 200 (:status r)))
-        (is (not-any? #(contains? % :acr) (vals (:claims r))))))
-    (testing "with acr_values=mfa the code is required: missing, wrong and two steps old are refused"
+        (is (every? #(= ["1" ["pwd"]] ((juxt :acr :amr) %)) (vals (:claims r))))))
+    (testing "with acr_values=2 the code is required: missing, wrong and two steps old are refused"
       (doseq [otp [nil "000000" (code (- at 60))]]
-        (is (= [401 "invalid_otp"] ((juxt :status :error) (sign-in "mfa" otp))) (str "otp " otp)))
+        (is (= [401 "invalid_otp"] ((juxt :status :error) (sign-in "2" otp))) (str "otp " otp)))
       (is (= #{"invalid_otp"} (set (map :reason (filter #(= "failure" (:outcome %)) (evs "auth.login")))))))
-    (testing "the current code and the one of the step before are accepted, and both tokens say acr mfa, amr pwd and otp"
+    (testing "the current code and the one of the step before are accepted, and both tokens say acr 2, amr pwd and otp"
       (doseq [otp [(code at) (code (- at 30))]]
-        (let [r (sign-in "mfa" otp)]
+        (let [r (sign-in "2" otp)]
           (is (= 200 (:status r)))
-          (is (every? #(= ["mfa" ["pwd" "otp"]] ((juxt :acr :amr) %)) (vals (:claims r)))))))
+          (is (every? #(= ["2" ["pwd" "otp"]] ((juxt :acr :amr) %)) (vals (:claims r)))))))
     (testing "the sign-in is logged with its level"
-      (is (= "mfa" (:acr (last (filter #(= "success" (:outcome %)) (evs "auth.login")))))))
+      (is (= "2" (:acr (last (filter #(= "success" (:outcome %)) (evs "auth.login")))))))
     (testing "the wrong password is refused before the code matters"
       (let [verifier (idp/random-token)
-            a (authorize! base {:challenge (idp/s256 verifier) :acr-values "mfa" :headers browser})
+            a (authorize! base {:challenge (idp/s256 verifier) :acr-values "2" :headers browser})
             l (login! base (get (query (location a)) "txn") id "wrong" browser)]
         (is (= [401 "invalid_credentials"] [(:status l) (:error (body l))]))))))

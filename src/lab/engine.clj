@@ -11,6 +11,7 @@
    [jsonista.core :as json]
    [lab.config :as config]
    [lab.ctx :as ctx]
+   [lab.dal :as dal]
    [lab.events :as events]
    [lab.jwt :as jwt]
    [org.httpkit.server :as http])
@@ -83,13 +84,13 @@
                :else :unusual)}))
 
 (defn- step-up
-  "CHALLENGE asks for a stronger proof of identity, and a token that says the person gave a second factor (acr mfa)
+  "CHALLENGE asks for a stronger proof of identity, and a token that says the person gave a second factor (acr 2)
    is that proof: the decision becomes ALLOW, with the reasons that asked for it and the step-up. DENY stays."
   [{:keys [decision] :as result} claims]
-  (if (and (= "CHALLENGE" decision) (= "mfa" (:acr claims)))
+  (if (and (= "CHALLENGE" decision) (<= 2 (dal/acr-level claims)))
     (-> result
         (assoc :decision "ALLOW")
-        (update :reasons conj {:rule "step-up" :attribute "acr" :expected "mfa" :actual "mfa"}))
+        (update :reasons conj {:rule "step-up" :attribute "acr" :expected "2" :actual (str (:acr claims))}))
     result))
 
 (defn decide
@@ -110,10 +111,12 @@
                    (seq missing) (worst (:missing policy)))
             risk (:risk ctx)
             {rc :challenge rd :deny} (:risk policy)
-            by-risk (when risk (cond (and rd (>= risk rd)) "DENY" (and rc (>= risk rc)) "CHALLENGE"))]
+            by-risk (when risk (cond (and rd (>= risk rd)) "DENY" (and rc (>= risk rc)) "CHALLENGE"))
+            data (dal/assess rules roles path (:fields ctx) (dal/acr-level claims))]
         (-> (cond->
-         {:decision (cond-> base by-risk (worst by-risk))
+         {:decision (cond-> base by-risk (worst by-risk) data (worst (:decision data)))
           :reasons (vec (concat
+                         (:reasons data)
                          (when-not profile
                            [{:rule "no-profile" :attribute "profile" :expected "entity, role or type profile" :actual nil}])
                          (for [{:keys [attribute expected actual]} unusual]
@@ -124,7 +127,8 @@
                            [{:rule "risk" :attribute "risk" :expected (str "< " (if (= by-risk "DENY") rd rc)) :actual risk}])))
           :confidence (if (seq checks) (/ (double (- (count checks) (count missing))) (count checks)) 1.0)
           :permission permission}
-          profile (assoc :profile {:level level :key k}))
+          profile (assoc :profile {:level level :key k})
+          data (assoc :fields (:fields data) :labels (:labels data)))
             (step-up claims)))
       {:decision "DENY"
        :reasons [{:rule "not-permitted" :attribute "permission" :expected (str method " " path) :actual roles}]
@@ -278,7 +282,8 @@
         result (cond-> (assoc result :latency_ms (ms t0))
                  (degraded? engine) (assoc :degraded true))]
     (events/log! (merge (select-keys ctx context-keys)
-                        (select-keys result [:reasons :confidence :entity_id :entity_type :client_id :jti :risk :rules_version :latency_ms])
+                        (select-keys result [:reasons :confidence :entity_id :entity_type :client_id :jti :risk :rules_version :latency_ms
+                                             :fields :labels])
                         {:event "engine.decision" :component "engine" :outcome (:decision result)
                          :resource (:resource ctx) :method (:method ctx)}))
     result))

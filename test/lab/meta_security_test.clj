@@ -12,8 +12,10 @@
 (def copy (ms/rules-copy (engine/load-rules)))
 
 (deftest passive-decisions
-  (testing "the copy keeps only the version and the role table"
-    (is (= #{:version :access} (set (keys copy))))
+  (testing "the copy keeps the version, the role table, the data model and the label policy"
+    (is (= #{:version :access :model :policy} (set (keys copy))))
+    (is (= {:labels ["internal" "pii" "phi" "secret"] :acr {"internal" 0 "pii" 1 "phi" 2 "secret" 2} :passive-max "pii"}
+           (:policy copy)))
     (is (= ["GET /api/me" "GET /api/resource-04/me"] (get-in copy [:access "user"]))))
   (testing "allowed only when the copy grants the roles the method and path; never CHALLENGE"
     (let [d (fn [roles method path] (ms/passive-decision copy {:sub "x" :roles roles :entity_type "HUMAN" :jti "j"} method path))]

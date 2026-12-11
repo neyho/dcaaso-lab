@@ -19,4 +19,44 @@
             :by-type {"HUMAN" {:countries #{"HR"}}}}
  :policy {:unusual ["ALLOW" "CHALLENGE" "DENY"]
           :missing "CHALLENGE"
-          :risk {:challenge 0.7 :deny 0.9}}}
+          :risk {:challenge 0.7 :deny 0.9}
+          ;; Data Access & Labeling (lab.dal): label scale from low to high, the proof level (acr) each label asks
+          ;; for, and the highest label the passive layer may allow.
+          :labels ["internal" "pii" "phi" "secret"]
+          :acr {"internal" 0 "pii" 1 "phi" 2 "secret" 2}
+          :passive-max "pii"}
+ ;; Data model of the test service: entity -> attribute -> {:classification #{labels} :denied-roles {:read #{roles}}};
+ ;; path -> the entity it reads and its default attributes. "notes" has no label on purpose: it counts as the highest.
+ :model {:entities {"person" {"id" {:classification #{"internal"}}
+                              "name" {:classification #{"pii"}}
+                              "unit" {:classification #{"internal"}}
+                              "site" {:classification #{"internal"}}
+                              "email" {:classification #{"pii"}}
+                              "phone" {:classification #{"pii"}}
+                              "address" {:classification #{"pii"}}
+                              "birth_date" {:classification #{"pii"}}
+                              "health_note" {:classification #{"pii" "phi"}}
+                              "sick_leave_days" {:classification #{"phi"}}
+                              "national_id" {:classification #{"pii" "secret"}
+                                             :denied-roles {:read #{"supervisor" "agt-01"}}}}
+                    "record" {"owner" {:classification #{"internal"}}
+                              "kind" {:classification #{"internal"}}
+                              "since" {:classification #{"internal"}}
+                              "notes" {}}
+                    "item" {"id" {:classification #{"internal"}}
+                            "title" {:classification #{"internal"}}}
+                    "entry" {"owner" {:classification #{"internal"}}
+                             "period" {:classification #{"internal"}}
+                             "value" {:classification #{"pii"}}
+                             "bank_account" {:classification #{"secret"}
+                                             :denied-roles {:read #{"user"}}}}
+                    "summary" {"batch" {:classification #{"internal"}}
+                               "records" {:classification #{"internal"}}
+                               "total" {:classification #{"internal"}}}}
+         :paths {"/api/me" {:entity "person" :fields ["id" "name" "unit" "site"]}
+                 "/api/resource-01" {:entity "person" :fields ["id" "name" "unit" "site"]}
+                 "/api/resource-02" {:entity "record" :fields ["owner" "kind" "since"]}
+                 "/api/resource-03" {:entity "item" :fields ["id" "title"]}
+                 "/api/resource-04" {:entity "entry" :fields ["owner" "period" "value"]}
+                 "/api/resource-04/me" {:entity "entry" :fields ["owner" "period" "value"]}
+                 "/api/resource-05" {:entity "summary" :fields ["batch" "records" "total"]}}}}

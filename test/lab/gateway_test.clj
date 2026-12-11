@@ -53,7 +53,7 @@
       (let [{:keys [status headers body]} (call port "/api/me" {:token t :ts "2026-10-05T23:10:00Z"})]
         (is (= 401 status))
         (is (str/starts-with? (:www-authenticate headers) "Bearer error=\"insufficient_user_authentication\""))
-        (is (str/includes? (:www-authenticate headers) "acr_values=\"mfa\""))
+        (is (str/includes? (:www-authenticate headers) "acr_values=\"2\""))
         (is (str/includes? (:www-authenticate headers) "unusual-hour"))
         (is (= ["unusual-hour"] (mapv :rule (:reasons body))))))
     (testing "DENY -> 403 with reasons"

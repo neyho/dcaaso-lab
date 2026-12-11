@@ -3,13 +3,15 @@
    point falls back to when the engine cannot be used, and the decision log.
    The passive layer needs no engine, no context and no AI: it allows a request
    only when the last confirmed copy of the rules grants the token's roles the
-   method and path, and denies everything else. It never answers CHALLENGE.
+   method and path and no attribute read is labelled above the passive threshold,
+   and denies everything else. It never answers CHALLENGE.
    The decision log is append-only: every entry carries the SHA-256 of the entry
    before it, so a changed, removed or reordered entry is detected by `verify-chain`."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
    [jsonista.core :as json]
+   [lab.dal :as dal]
    [lab.engine :as engine])
   (:import
    (java.io Writer)
@@ -18,28 +20,43 @@
 (def genesis (apply str (repeat 64 "0")))
 
 (defn rules-copy
-  "What the passive layer keeps of the engine's rules: their version and the role -> permission table."
+  "What the passive layer keeps of the engine's rules: their version, the role -> permission table, the data model
+   and the label policy (scale, highest label it may allow)."
   [rules]
-  (-> (select-keys rules [:version :access])
-      (update :access update-keys name)))
+  (-> (select-keys rules [:version :access :model])
+      (assoc :policy (select-keys (:policy rules) [:labels :acr :passive-max]))
+      (update :access update-keys name)
+      dal/normalize))
 
 (defn passive-decision
-  "Decision of the passive layer for a token's `claims`, `method` and `path`, by the rules `copy`
-   (see `rules-copy`). Same shape as an engine decision, with :mode \"passive\"."
-  [copy claims method path]
+  "Decision of the passive layer for a token's `claims`, `method`, `path` and requested attributes `fields`
+   (nil: the path's defaults), by the rules `copy` (see `rules-copy`): ALLOW only when the roles have the
+   permission and no attribute read is labelled above the policy's :passive-max (an unlabelled one counts as
+   the highest label). Same shape as an engine decision, with :mode \"passive\"."
+  ([copy claims method path] (passive-decision copy claims method path nil))
+  ([copy claims method path fields]
   (let [roles (let [r (:roles claims)] (if (string? r) [r] (vec r)))
         method (str/upper-case (or method "GET"))
         path (first (str/split (or path "") #"\?" 2))
-        permission (engine/permitted copy roles method path)]
-    (cond-> {:decision (if permission "ALLOW" "DENY")
-             :reasons (if permission
-                        []
-                        [{:rule "passive-not-permitted" :attribute "permission" :expected (str method " " path) :actual roles}])
+        permission (engine/permitted copy roles method path)
+        {:keys [labels passive-max]} (:policy copy)
+        data (when permission (dal/assess copy roles path fields Long/MAX_VALUE))
+        above? (and data (:top data) passive-max
+                    (> (.indexOf ^java.util.List labels (:top data)) (.indexOf ^java.util.List labels passive-max)))
+        allow? (and permission (not= "DENY" (:decision data)) (not above?))]
+    (cond-> {:decision (if allow? "ALLOW" "DENY")
+             :reasons (cond
+                        (not permission)
+                        [{:rule "passive-not-permitted" :attribute "permission" :expected (str method " " path) :actual roles}]
+                        above?
+                        (conj (:reasons data) {:rule "passive-label" :attribute "label" :expected (str "<= " passive-max) :actual (:top data)})
+                        :else (vec (:reasons data)))
              :confidence 1.0
              :mode "passive"
              :entity_id (:sub claims) :entity_type (:entity_type claims) :client_id (:client_id claims)
              :jti (:jti claims) :rules_version (:version copy)}
-      permission (assoc :permission permission))))
+      permission (assoc :permission permission)
+      (and allow? data) (assoc :fields (:fields data) :labels (:labels data))))))
 
 ;; --- decision log
 

@@ -80,7 +80,7 @@
       (is (= {:level "type" :key "HUMAN"} (:profile (engine/decide r accountant si)))))))
 
 (deftest step-up
-  (let [mfa (assoc ana :acr "mfa" :amr ["pwd" "otp"])
+  (let [mfa (assoc ana :acr "2" :amr ["pwd" "otp"])
         abroad (assoc office :country "NG")
         two (assoc office :country "NG" :site "Lagos")]
     (testing "a CHALLENGE is answered by a token that says a second factor was given, and the reasons stay"
@@ -89,7 +89,7 @@
         (is (= "ALLOW" (:decision r)))
         (is (= ["unusual-country" "step-up"] (rule-names r)))))
     (testing "a token with another acr does not answer it"
-      (is (= "CHALLENGE" (:decision (engine/decide rules (assoc ana :acr "pwd") abroad)))))
+      (is (= "CHALLENGE" (:decision (engine/decide rules (assoc ana :acr "1") abroad)))))
     (testing "DENY and what the role does not grant stay denied, a usual request has no step-up reason"
       (is (= "DENY" (:decision (engine/decide learned mfa two))))
       (is (= ["unusual-country" "unusual-site"] (rule-names (engine/decide learned mfa two))))

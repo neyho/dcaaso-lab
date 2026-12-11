@@ -282,7 +282,7 @@
    :token_endpoint_auth_methods_supported ["none" "client_secret_basic" "client_secret_post"]
    :subject_types_supported ["public"]
    :id_token_signing_alg_values_supported ["RS256"]
-   :acr_values_supported ["mfa"]
+   :acr_values_supported ["1" "2"]
    :scopes_supported ["openid" "profile"]
    :claims_supported ["iss" "sub" "aud" "iat" "exp" "nonce" "name" "entity_type" "acr" "amr"]})
 
@@ -306,7 +306,7 @@
       (let [txn (put! (:txns idp) (random-token 16)
                       {:client_id client_id :redirect_uri redirect_uri :state state
                        :code_challenge code_challenge :scope (scope-of scope) :nonce nonce
-                       :mfa (boolean (some #{"mfa"} (str/split (str acr_values) #"\s+")))}
+                       :mfa (boolean (some #{"2"} (str/split (str acr_values) #"\s+")))}
                       txn-ttl)]
         (redirect (str "/oauth/login?txn=" txn))))))
 
@@ -330,8 +330,9 @@
       (error-page 400 "Unknown or expired sign-in request."))))
 
 (defn login
-  "Password sign-in of a transaction; when the authorization request asked for acr_values=mfa also the code of the
-   second factor (`otp`, TOTP at the time of the request), and the token then says so (acr \"mfa\", amr pwd and otp).
+  "Password sign-in of a transaction; when the authorization request asked for acr_values=2 also the code of the
+   second factor (`otp`, TOTP at the time of the request). The token says how: acr \"1\" and amr pwd, or with the
+   second factor acr \"2\" and amr pwd and otp.
    JSON (Accept: application/json) or HTML/302."
   [idp {:keys [params headers] :as req}]
   (let [{:strs [txn username password otp]} params
@@ -344,11 +345,11 @@
                      (not ok-password?) "invalid_credentials"
                      (not= :active (:status e)) "disabled"
                      (and (:mfa t) (not (check-otp (:otp-secret e) otp (.getEpochSecond (Instant/parse (:ts (::ctx req))))))) "invalid_otp")
-        url (when-not reason (finish! idp txn e nil (when (:mfa t) {:acr "mfa" :amr ["pwd" "otp"]})))
+        url (when-not reason (finish! idp txn e nil (if (:mfa t) {:acr "2" :amr ["pwd" "otp"]} {:acr "1" :amr ["pwd"]})))
         reason (or reason (when-not url "invalid_txn"))]
     (log! idp req {:event "auth.login" :outcome (if reason "failure" "success") :reason reason
                    :client_id (:client_id t) :entity_id username :entity_type (type-name e)
-                   :acr (when (:mfa t) "mfa")})
+                   :acr (when-not reason (if (:mfa t) "2" "1"))})
     (cond
       url (if json? (json-resp 200 {:ok true :redirect url}) (redirect url))
       json? (let [[status error] (case reason
