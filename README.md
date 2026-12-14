@@ -102,7 +102,8 @@ koje laboratorij čita, ne cijeli paket podataka A1.
 | A1-DS-EVENT-01, događaji | ne, nastaju pri izvođenju | volumen `runs` (Docker) ili `runs/<id>/events.ndjson` |
 
 Generator plana (Python), sheme, validacije i kartice skupova dio su paketa podataka A1, koji je zaseban
-projekt. Novi promet i novi napadi dodaju se u generator; laboratorij samo odigrava plan.
+projekt: <https://github.com/neyho/dcaaso-data>. Novi promet i novi napadi dodaju se u generator;
+laboratorij samo odigrava plan.
 
 ## Bez Dockera
 
